@@ -4,7 +4,6 @@ import hashlib
 import re
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from uuid import uuid4
 
 from market_pulse_agents.repositories.rag import SupabaseRAGRepository
 from market_pulse_agents.schemas.evidence import Evidence, SourceType
@@ -84,6 +83,8 @@ class RAGService:
         knowledge_base_id: str | None = None,
         top_k: int | None = None,
         similarity_threshold: float | None = None,
+        published_after: datetime | None = None,
+        published_before: datetime | None = None,
     ) -> RAGSearchResponse:
         limit = top_k or self.top_k
         threshold = self.similarity_threshold if similarity_threshold is None else similarity_threshold
@@ -94,6 +95,8 @@ class RAGService:
             limit=limit,
             stock_code=stock_code,
             knowledge_base_id=knowledge_base_id,
+            published_after=published_after,
+            published_before=published_before,
         )
         self.repository.record_retrieval(
             {

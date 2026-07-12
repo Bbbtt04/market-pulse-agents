@@ -220,6 +220,8 @@ class LangGraphPremarketWorkflow:
                 query,
                 trace_id,
                 stock_code=stock_context.code,
+                published_after=state["window"].window_start,
+                published_before=state["window"].window_end,
             )
             rag_evidence = [service.match_to_evidence(item, query) for item in response.matches]
             merged = _merge_evidence(state.get("evidence", []), rag_evidence)

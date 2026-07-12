@@ -97,12 +97,16 @@ create index if not exists rag_chunks_stock_codes_idx
 create index if not exists rag_chunks_embedding_hnsw_idx
   on public.rag_chunks using hnsw (embedding vector_cosine_ops);
 
+drop function if exists public.match_rag_chunks(extensions.vector, double precision, integer, text, uuid);
+
 create or replace function public.match_rag_chunks(
   query_embedding extensions.vector(384),
   match_threshold double precision default 0.12,
   match_count integer default 8,
   filter_stock_code text default null,
-  filter_knowledge_base_id uuid default null
+  filter_knowledge_base_id uuid default null,
+  filter_published_after timestamptz default null,
+  filter_published_before timestamptz default null
 )
 returns table (
   id uuid,
@@ -147,6 +151,8 @@ as $$
   where c.user_id = (select auth.uid())
     and (filter_stock_code is null or filter_stock_code = any(d.stock_codes))
     and (filter_knowledge_base_id is null or c.knowledge_base_id = filter_knowledge_base_id)
+    and (filter_published_after is null or d.published_at >= filter_published_after)
+    and (filter_published_before is null or d.published_at <= filter_published_before)
     and 1 - (c.embedding <=> query_embedding) >= match_threshold
   order by c.embedding <=> query_embedding
   limit least(match_count, 50);
@@ -163,7 +169,7 @@ grant select, insert, update, delete on public.rag_documents to authenticated;
 grant select, insert, update, delete on public.rag_chunks to authenticated;
 grant select, insert, update, delete on public.rag_ingestion_runs to authenticated;
 grant select, insert, update, delete on public.rag_retrieval_runs to authenticated;
-grant execute on function public.match_rag_chunks(extensions.vector(384), double precision, integer, text, uuid) to authenticated;
+grant execute on function public.match_rag_chunks(extensions.vector(384), double precision, integer, text, uuid, timestamptz, timestamptz) to authenticated;
 
 create policy rag_knowledge_bases_select_own on public.rag_knowledge_bases for select to authenticated using ((select auth.uid()) = user_id);
 create policy rag_knowledge_bases_insert_own on public.rag_knowledge_bases for insert to authenticated with check ((select auth.uid()) = user_id);

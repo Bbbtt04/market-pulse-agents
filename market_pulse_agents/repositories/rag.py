@@ -155,6 +155,8 @@ class SupabaseRAGRepository:
         limit: int,
         stock_code: str | None = None,
         knowledge_base_id: str | None = None,
+        published_after: datetime | None = None,
+        published_before: datetime | None = None,
     ) -> list[RAGChunkMatch]:
         rows = self._client.rpc(
             "match_rag_chunks",
@@ -164,6 +166,8 @@ class SupabaseRAGRepository:
                 "match_count": min(limit, 50),
                 "filter_stock_code": stock_code,
                 "filter_knowledge_base_id": knowledge_base_id,
+                "filter_published_after": _iso(published_after),
+                "filter_published_before": _iso(published_before),
             },
         )
         return [RAGChunkMatch.model_validate(row) for row in rows or []]
