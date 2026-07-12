@@ -14,6 +14,7 @@ from market_pulse_agents.workflows.langgraph_premarket import (
     LangGraphPremarketWorkflow,
     OpenAIPremarketLLM,
     PremarketLLMOutput,
+    RuleBasedPremarketLLM,
     create_premarket_graph,
     render_fact_only_brief,
     select_evidence_for_prompt,
@@ -107,7 +108,12 @@ def test_llm_provider_requires_api_key_for_deepseek():
 def test_llm_provider_allows_explicit_rule_mode():
     llm = create_premarket_llm(Settings(llm_provider="rule"))
 
-    assert isinstance(llm, type(_create_default_llm(Settings(llm_provider="rule"))))
+    assert isinstance(llm, RuleBasedPremarketLLM)
+
+
+def test_llm_provider_rejects_unknown_provider():
+    with pytest.raises(LLMProviderConfigurationError, match="Unsupported LLM_PROVIDER"):
+        create_premarket_llm(Settings(llm_provider="unknown"))
 
 
 def test_langgraph_workflow_uses_llm_output_for_fact_only_brief():
