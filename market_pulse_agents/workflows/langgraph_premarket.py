@@ -319,7 +319,13 @@ async def _passthrough(state: PremarketGraphState) -> PremarketGraphState:
 
 
 class OpenAIPremarketLLM:
-    def __init__(self, api_key: str, model: str = "gpt-4.1-mini", base_url: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gpt-4.1-mini",
+        base_url: str | None = None,
+        json_mode: bool = False,
+    ) -> None:
         if not api_key:
             raise ValueError("OPENAI_API_KEY is required")
         try:
@@ -329,8 +335,16 @@ class OpenAIPremarketLLM:
         kwargs = {"api_key": api_key, "model": model, "temperature": 0}
         if base_url and base_url.strip():
             kwargs["base_url"] = base_url.strip()
-        chat = ChatOpenAI(**kwargs)
-        self._structured = chat.with_structured_output(PremarketLLMOutput)
+        self._json_mode = json_mode
+        if json_mode:
+            self._chat = ChatOpenAI(
+                **kwargs,
+                model_kwargs={"response_format": {"type": "json_object"}},
+            )
+            self._structured = None
+        else:
+            self._chat = ChatOpenAI(**kwargs)
+            self._structured = self._chat.with_structured_output(PremarketLLMOutput)
 
     def summarize(
         self,
@@ -351,7 +365,9 @@ class OpenAIPremarketLLM:
                         "stock": stock_context.model_dump(mode="json"),
                         "window": window.model_dump(mode="json"),
                         "evidence": [_evidence_for_prompt(item) for item in select_evidence_for_prompt(evidence, limit=16)],
+                        "output_schema": PremarketLLMOutput.model_json_schema(),
                         "output_rules": [
+                            "Return exactly one valid JSON object with title, analysis, and factual_markdown fields.",
                             "使用中文 Markdown。",
                             "按重要性列出 3 到 6 条事实。",
                             "每条事实必须引用 evidence id。",
@@ -363,10 +379,38 @@ class OpenAIPremarketLLM:
                 ),
             ),
         ]
+        if self._json_mode:
+            return PremarketLLMOutput.model_validate(_parse_json_llm_output(self._chat.invoke(messages)))
         output = self._structured.invoke(messages)
         if isinstance(output, PremarketLLMOutput):
             return output
         return PremarketLLMOutput.model_validate(output)
+
+
+def _parse_json_llm_output(message: object) -> dict:
+    content = getattr(message, "content", message)
+    if isinstance(content, list):
+        content = "".join(item.get("text", "") if isinstance(item, dict) else str(item) for item in content)
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("LLM returned empty JSON content")
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError:
+        decoder = json.JSONDecoder()
+        parsed = None
+        for index, character in enumerate(content):
+            if character != "{":
+                continue
+            try:
+                parsed, _ = decoder.raw_decode(content[index:])
+                break
+            except json.JSONDecodeError:
+                continue
+        if parsed is None:
+            raise ValueError("LLM returned invalid JSON content")
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM JSON output must be an object")
+    return parsed
 
 
 def render_fact_only_brief(

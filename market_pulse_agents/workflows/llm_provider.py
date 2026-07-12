@@ -18,6 +18,7 @@ def create_premarket_llm(settings: Settings) -> PremarketLLM:
             api_key=_require_key(settings.deepseek_api_key, "DEEPSEEK_API_KEY"),
             model=settings.deepseek_model,
             base_url=settings.deepseek_base_url,
+            json_mode=True,
         )
     if provider == "openai":
         return OpenAIPremarketLLM(

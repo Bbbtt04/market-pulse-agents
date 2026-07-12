@@ -139,6 +139,7 @@ def test_llm_provider_uses_deepseek_openai_compatible_defaults(monkeypatch):
         "model": "deepseek-chat",
         "temperature": 0,
         "base_url": "https://api.deepseek.com",
+        "model_kwargs": {"response_format": {"type": "json_object"}},
     }
 
 

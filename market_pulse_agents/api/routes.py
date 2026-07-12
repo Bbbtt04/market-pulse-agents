@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import date
 from typing import Annotated, Callable
 from uuid import uuid4
@@ -34,6 +35,8 @@ from market_pulse_agents.services.rag import RAGService
 from market_pulse_agents.services.rag_trace import default_rag_trace_store
 from market_pulse_agents.tools.stock_context.service import normalize_stock_code
 from market_pulse_agents.workflows.premarket_workflow import PremarketWorkflow
+
+logger = logging.getLogger(__name__)
 
 
 def create_router(
@@ -270,6 +273,12 @@ async def _call_portal(coro):
     except SupabaseRestError as exc:
         status_code = exc.status_code if 400 <= exc.status_code < 500 else 502
         raise HTTPException(status_code=status_code, detail=exc.message) from exc
+    except Exception as exc:  # noqa: BLE001 - expose a useful local diagnostic instead of a blank 500
+        logger.exception("Unhandled user portal request error")
+        raise HTTPException(
+            status_code=500,
+            detail=f"盘前任务执行失败：{type(exc).__name__}: {exc}",
+        ) from exc
 
 
 async def _call_rag(coro):
