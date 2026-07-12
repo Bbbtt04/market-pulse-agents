@@ -94,8 +94,17 @@ create index if not exists rag_chunks_user_kb_idx
   on public.rag_chunks (user_id, knowledge_base_id);
 create index if not exists rag_chunks_stock_codes_idx
   on public.rag_chunks using gin ((metadata -> 'stock_codes'));
-create index if not exists rag_chunks_embedding_hnsw_idx
-  on public.rag_chunks using hnsw (embedding vector_cosine_ops);
+-- HNSW is an optional performance optimization. Older pgvector versions may
+-- not expose the access method yet, so it must not block schema initialization.
+do $$
+begin
+  begin
+    execute 'create index if not exists rag_chunks_embedding_hnsw_idx on public.rag_chunks using hnsw (embedding vector_cosine_ops)';
+  exception when others then
+    raise notice 'Skipping optional RAG HNSW index: %', sqlerrm;
+  end;
+end
+$$;
 
 drop function if exists public.match_rag_chunks(extensions.vector, double precision, integer, text, uuid);
 
@@ -169,7 +178,7 @@ grant select, insert, update, delete on public.rag_documents to authenticated;
 grant select, insert, update, delete on public.rag_chunks to authenticated;
 grant select, insert, update, delete on public.rag_ingestion_runs to authenticated;
 grant select, insert, update, delete on public.rag_retrieval_runs to authenticated;
-grant execute on function public.match_rag_chunks(extensions.vector(384), double precision, integer, text, uuid, timestamptz, timestamptz) to authenticated;
+grant execute on function public.match_rag_chunks(extensions.vector, double precision, integer, text, uuid, timestamptz, timestamptz) to authenticated;
 
 drop policy if exists rag_knowledge_bases_select_own on public.rag_knowledge_bases;
 drop policy if exists rag_knowledge_bases_insert_own on public.rag_knowledge_bases;
