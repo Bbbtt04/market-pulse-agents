@@ -170,6 +170,79 @@ input:focus {
   font-weight: 760;
 }
 
+.secondary-button {
+  min-height: 34px;
+  border: 1px solid #cfd6c8;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #314238;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.default-admin-card {
+  margin-top: 18px;
+  padding: 13px;
+  border: 1px solid #c8ddd2;
+  border-radius: 8px;
+  background: #f1f8f3;
+}
+
+.default-admin-heading,
+.default-admin-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.default-admin-heading strong,
+.default-admin-heading small {
+  display: block;
+}
+
+.default-admin-heading strong {
+  color: #244b35;
+  font-size: 13px;
+}
+
+.default-admin-heading small,
+.default-admin-card p {
+  color: #688071;
+  font-size: 11px;
+}
+
+.default-admin-card dl {
+  display: grid;
+  gap: 5px;
+  margin: 11px 0;
+}
+
+.default-admin-card dl div {
+  display: grid;
+  grid-template-columns: 42px 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.default-admin-card dt {
+  color: #6a7b70;
+  font-size: 11px;
+}
+
+.default-admin-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #24382b;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+
+.default-admin-card p {
+  margin: 9px 0 0;
+  line-height: 1.45;
+}
+
 .icon-text-button {
   background: #ffffff;
   color: #171717;

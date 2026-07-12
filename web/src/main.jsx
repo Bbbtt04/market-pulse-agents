@@ -41,7 +41,14 @@ import {
   searchRag,
   fetchRagTrace,
 } from './api';
-import { hasSupabaseConfig, supabase, supabaseAnonKey, supabaseUrl } from './supabaseClient';
+import {
+  defaultAdminEmail,
+  defaultAdminPassword,
+  hasSupabaseConfig,
+  supabase,
+  supabaseAnonKey,
+  supabaseUrl,
+} from './supabaseClient';
 import './styles.css';
 
 function todayInShanghai() {
@@ -521,6 +528,32 @@ function AuthPanel() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  function useDefaultAdmin() {
+    setMode('signin');
+    setEmail(defaultAdminEmail);
+    setPassword(defaultAdminPassword);
+    setError('');
+    setMessage('已填充默认管理员账号。');
+  }
+
+  async function createDefaultAdmin() {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    const { data, error: signupError } = await supabase.auth.signUp({
+      email: defaultAdminEmail,
+      password: defaultAdminPassword,
+    });
+    if (signupError) {
+      setError(signupError.message);
+    } else if (data?.session) {
+      setMessage('默认管理员已创建并登录。');
+    } else {
+      setMessage('默认管理员已创建，请在 Supabase Auth Users 中确认邮箱后登录。');
+    }
+    setBusy(false);
+  }
+
   useEffect(() => {
     let mounted = true;
     async function loadAuthSettings() {
@@ -645,6 +678,22 @@ function AuthPanel() {
             {mode === 'signin' ? '登录' : '创建账户'}
           </button>
         </form>
+
+        <section className="default-admin-card">
+          <div className="default-admin-heading">
+            <div><strong>本地默认管理员</strong><small>仅适合开发环境</small></div>
+            <ShieldCheck size={17} />
+          </div>
+          <dl>
+            <div><dt>账号</dt><dd>{defaultAdminEmail}</dd></div>
+            <div><dt>密码</dt><dd>{defaultAdminPassword}</dd></div>
+          </dl>
+          <div className="default-admin-actions">
+            <button className="secondary-button" disabled={busy} onClick={useDefaultAdmin} type="button">填充登录</button>
+            <button className="secondary-button" disabled={busy} onClick={createDefaultAdmin} type="button">创建账号</button>
+          </div>
+          <p>首次使用需在 Supabase Auth Users 中确认邮箱；生产环境请立即修改密码。</p>
+        </section>
 
         <button className="magic-link-button" disabled={oauthBusy === 'email'} onClick={handleMagicLinkLogin} type="button">
           {oauthBusy === 'email' ? <Loader2 className="spin" size={16} /> : <Mail size={17} />}
