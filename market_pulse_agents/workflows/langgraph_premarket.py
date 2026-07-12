@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import asyncio
 from collections.abc import Sequence
 from datetime import date, datetime, timezone
 from typing import Protocol, TypedDict
@@ -16,11 +17,14 @@ from market_pulse_agents.repositories.evidence_repository import EvidenceReposit
 from market_pulse_agents.schemas.analysis import KeyEvent, NewsAnalysis
 from market_pulse_agents.schemas.evidence import Evidence, EvidenceDraft, SourceType
 from market_pulse_agents.schemas.job import PremarketRunResult, PremarketWindow
+from market_pulse_agents.schemas.rag import RAGIngestionSummary
 from market_pulse_agents.schemas.push import PushMessage, PushSource
 from market_pulse_agents.schemas.stock import StockContext
 from market_pulse_agents.tools.base import SourceTool, ToolRunContext
 from market_pulse_agents.tools.finance_news.relevance import normalize_context_topic
 from market_pulse_agents.tools.stock_context.service import StockContextService
+from market_pulse_agents.services.rag import RAGService
+from market_pulse_agents.services.rag_trace import default_rag_trace_store
 
 
 class PremarketLLMOutput(BaseModel):
@@ -52,6 +56,9 @@ class PremarketGraphState(TypedDict, total=False):
     sanitized_markdown: str
     brief: PushMessage
     status: str
+    rag_service: RAGService | None
+    rag_trace_id: str | None
+    rag_ingestion: RAGIngestionSummary | None
 
 
 class LangGraphPremarketWorkflow:
@@ -77,6 +84,7 @@ class LangGraphPremarketWorkflow:
         stock_code: str,
         trading_date: date | None = None,
         stock_context: StockContext | None = None,
+        rag_service: RAGService | None = None,
     ) -> PremarketRunResult:
         state = await self._graph.ainvoke(
             {
@@ -85,6 +93,7 @@ class LangGraphPremarketWorkflow:
                 "provided_stock_context": stock_context,
                 "warnings": [],
                 "evidence": [],
+                "rag_service": rag_service,
             }
         )
         evidence = state.get("evidence", [])
@@ -99,6 +108,7 @@ class LangGraphPremarketWorkflow:
             evidence=evidence,
             warnings=warnings,
             brief=state.get("brief"),
+            rag_trace_id=state.get("rag_trace_id"),
         )
 
     def list_evidence(self) -> list[Evidence]:
@@ -115,11 +125,24 @@ class LangGraphPremarketWorkflow:
             window_end=window.window_end,
             stock_context=stock_context,
         )
+        default_rag_trace_store.start(
+            tool_ctx.trace_id,
+            stock_code=stock_context.code,
+            trading_date=window.trading_date.isoformat(),
+        )
+        default_rag_trace_store.record(
+            tool_ctx.trace_id,
+            "prepare_context",
+            "completed",
+            input_summary={"stock_code": state["stock_code"]},
+            output_summary={"window_start": window.window_start.isoformat(), "window_end": window.window_end.isoformat()},
+        )
         return {
             **state,
             "stock_context": stock_context,
             "window": window,
             "tool_ctx": tool_ctx,
+            "rag_trace_id": tool_ctx.trace_id,
         }
 
     async def collect_sources(self, state: PremarketGraphState) -> PremarketGraphState:
@@ -142,20 +165,97 @@ class LangGraphPremarketWorkflow:
         drafts = [item for item in outcomes if isinstance(item, EvidenceDraft)]
         warnings = [item for item in outcomes if isinstance(item, str)]
         evidence = self._repository.upsert_many(drafts)
+        default_rag_trace_store.record(
+            tool_ctx.trace_id,
+            "collect_sources",
+            "completed",
+            input_summary={"tool_count": len(self._tools)},
+            output_summary={"evidence_count": len(evidence), "warning_count": len(warnings)},
+        )
         return {
             **state,
             "evidence": evidence,
             "warnings": [*state.get("warnings", []), *warnings],
         }
 
+    async def persist_rag_documents(self, state: PremarketGraphState) -> PremarketGraphState:
+        service = state.get("rag_service")
+        trace_id = state.get("rag_trace_id") or state["tool_ctx"].trace_id
+        if service is None:
+            default_rag_trace_store.record(trace_id, "persist_documents", "skipped", output_summary={"reason": "rag_service_not_configured"})
+            return state
+        summary = await asyncio.to_thread(
+            service.ingest_evidence,
+            state.get("evidence", []),
+            trace_id,
+            state["stock_context"].code,
+        )
+        default_rag_trace_store.record(
+            trace_id,
+            "persist_documents",
+            "completed" if summary.status == "completed" else "failed",
+            output_summary=summary.model_dump(mode="json"),
+            error=summary.error,
+        )
+        warnings = list(state.get("warnings", []))
+        if summary.status != "completed" and summary.error:
+            warnings.append(f"RAG 文档入库降级：{summary.error}")
+        return {**state, "rag_ingestion": summary, "warnings": warnings}
+
+    async def retrieve_rag_context(self, state: PremarketGraphState) -> PremarketGraphState:
+        service = state.get("rag_service")
+        trace_id = state.get("rag_trace_id") or state["tool_ctx"].trace_id
+        if service is None:
+            default_rag_trace_store.record(trace_id, "retrieve_context", "skipped", output_summary={"reason": "rag_service_not_configured"})
+            return state
+        stock_context = state["stock_context"]
+        query = " ".join(
+            item
+            for item in [stock_context.code, stock_context.name, stock_context.industry, *stock_context.concepts]
+            if item
+        )
+        try:
+            response = await asyncio.to_thread(
+                service.search,
+                query,
+                trace_id,
+                stock_code=stock_context.code,
+            )
+            rag_evidence = [service.match_to_evidence(item, query) for item in response.matches]
+            merged = _merge_evidence(state.get("evidence", []), rag_evidence)
+            default_rag_trace_store.record(
+                trace_id,
+                "retrieve_context",
+                "completed",
+                input_summary={"query": query, "stock_code": stock_context.code},
+                output_summary={"match_count": len(response.matches), "evidence_count_after_merge": len(merged)},
+            )
+            return {**state, "evidence": merged}
+        except Exception as exc:  # noqa: BLE001 - RAG availability must be visible without hiding live evidence
+            default_rag_trace_store.record(trace_id, "retrieve_context", "failed", error=str(exc))
+            return {**state, "warnings": [*state.get("warnings", []), f"RAG 检索降级：{exc}"]}
+
     async def summarize_with_llm(self, state: PremarketGraphState) -> PremarketGraphState:
         evidence = state.get("evidence", [])
         output = self._llm.summarize(state["stock_context"], evidence, state["window"])
+        default_rag_trace_store.record(
+            state.get("rag_trace_id") or state["tool_ctx"].trace_id,
+            "summarize_with_llm",
+            "completed",
+            output_summary={"title": output.title, "key_event_count": len(output.analysis.key_events)},
+        )
         return {**state, "llm_output": output}
 
     async def compliance_check(self, state: PremarketGraphState) -> PremarketGraphState:
         markdown = state["llm_output"].factual_markdown
-        return {**state, "sanitized_markdown": sanitize_investment_advice(markdown)}
+        sanitized = sanitize_investment_advice(markdown)
+        default_rag_trace_store.record(
+            state.get("rag_trace_id") or state["tool_ctx"].trace_id,
+            "compliance_check",
+            "completed",
+            output_summary={"removed_chars": len(markdown) - len(sanitized)},
+        )
+        return {**state, "sanitized_markdown": sanitized}
 
     async def write_brief(self, state: PremarketGraphState) -> PremarketGraphState:
         output = state["llm_output"]
@@ -183,6 +283,12 @@ class LangGraphPremarketWorkflow:
                 for item in select_evidence_for_sources(evidence, output.analysis, limit=8)
             ],
         )
+        default_rag_trace_store.record(
+            state.get("rag_trace_id") or state["tool_ctx"].trace_id,
+            "write_brief",
+            "completed",
+            output_summary={"source_count": len(brief.sources), "markdown_chars": len(brief.markdown)},
+        )
         return {**state, "brief": brief}
 
 
@@ -190,12 +296,16 @@ def create_premarket_graph(workflow: LangGraphPremarketWorkflow | None = None):
     graph = StateGraph(PremarketGraphState)
     graph.add_node("prepare_context", workflow.prepare_context if workflow else _passthrough)
     graph.add_node("collect_sources", workflow.collect_sources if workflow else _passthrough)
+    graph.add_node("persist_documents", workflow.persist_rag_documents if workflow else _passthrough)
+    graph.add_node("retrieve_context", workflow.retrieve_rag_context if workflow else _passthrough)
     graph.add_node("summarize_with_llm", workflow.summarize_with_llm if workflow else _passthrough)
     graph.add_node("compliance_check", workflow.compliance_check if workflow else _passthrough)
     graph.add_node("write_brief", workflow.write_brief if workflow else _passthrough)
     graph.add_edge(START, "prepare_context")
     graph.add_edge("prepare_context", "collect_sources")
-    graph.add_edge("collect_sources", "summarize_with_llm")
+    graph.add_edge("collect_sources", "persist_documents")
+    graph.add_edge("persist_documents", "retrieve_context")
+    graph.add_edge("retrieve_context", "summarize_with_llm")
     graph.add_edge("summarize_with_llm", "compliance_check")
     graph.add_edge("compliance_check", "write_brief")
     graph.add_edge("write_brief", END)
@@ -375,6 +485,20 @@ def _dedupe_strings(values: Sequence[str]) -> list[str]:
         if not item or item in seen:
             continue
         seen.add(item)
+        output.append(item)
+    return output
+
+
+def _merge_evidence(primary: Sequence[Evidence], additional: Sequence[Evidence]) -> list[Evidence]:
+    output: list[Evidence] = []
+    seen_ids: set[str] = set()
+    seen_keys: set[tuple[str, str]] = set()
+    for item in [*primary, *additional]:
+        key = (item.title.strip().lower(), (item.url or item.text[:120]).strip().lower())
+        if item.id in seen_ids or key in seen_keys:
+            continue
+        seen_ids.add(item.id)
+        seen_keys.add(key)
         output.append(item)
     return output
 

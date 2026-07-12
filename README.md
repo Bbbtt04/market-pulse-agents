@@ -32,6 +32,14 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 
 The backend reads the key from the project root `.env`. Do not put it in frontend variables or commit it. OpenAI remains available by setting `LLM_PROVIDER=openai` with `OPENAI_API_KEY` and `OPENAI_MODEL`. A selected provider without its API key produces a configuration error.
 
+## RAG knowledge base
+
+Run the migration `supabase/migrations/202607120001_rag_knowledge_base.sql` in the Supabase SQL Editor. It enables pgvector, creates knowledge bases/documents/chunks/trace tables, and exposes the `match_rag_chunks` RPC with RLS.
+
+The default `local_hash` embedding provider is deterministic and requires no second API key, which keeps local development runnable. For a learned embedding model, set `EMBEDDING_PROVIDER=openai` plus an OpenAI-compatible `EMBEDDING_API_KEY`, `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, and matching `EMBEDDING_DIMENSIONS`. The vector dimension must match the migration's `vector(384)` column; changing models requires a new migration and re-indexing.
+
+After a logged-in user runs the watchlist workflow, the app writes collected evidence into the user's RAG knowledge base, creates chunks and vectors, retrieves matching chunks before the LLM node, and stores a `rag_trace_id` on the brief. Open `#/knowledge` from the workbench to inspect documents, run retrieval tests, and view trace steps.
+
 前端开发：
 
 ```bash

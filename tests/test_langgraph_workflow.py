@@ -8,6 +8,7 @@ from market_pulse_agents.repositories.evidence_repository import make_evidence
 from market_pulse_agents.schemas.analysis import KeyEvent, NewsAnalysis
 from market_pulse_agents.schemas.evidence import EvidenceDraft, SourceType
 from market_pulse_agents.schemas.job import PremarketWindow
+from market_pulse_agents.schemas.rag import RAGChunkMatch, RAGIngestionSummary, RAGSearchResponse
 from market_pulse_agents.schemas.stock import StockContext
 from market_pulse_agents.tools.finance_news.sample import SampleStableNewsTool
 from market_pulse_agents.workflows.langgraph_premarket import (
@@ -24,6 +25,8 @@ from market_pulse_agents.workflows.llm_provider import (
     create_premarket_llm,
 )
 from market_pulse_agents.workflows.premarket_workflow import _create_default_llm
+from market_pulse_agents.services.rag import RAGService
+from market_pulse_agents.services.rag_trace import default_rag_trace_store
 
 
 class FakePremarketLLM:
@@ -52,12 +55,52 @@ class FakePremarketLLM:
         )
 
 
+class FakeRAGService:
+    def __init__(self) -> None:
+        self.ingested = 0
+
+    def ingest_evidence(self, evidence, trace_id, stock_code=None):
+        self.ingested = len(evidence)
+        return RAGIngestionSummary(
+            trace_id=trace_id,
+            knowledge_base_id="kb-1",
+            documents_seen=len(evidence),
+            documents_created=len(evidence),
+            chunks_created=len(evidence),
+            embeddings_created=len(evidence),
+        )
+
+    def search(self, query, trace_id, stock_code=None, **kwargs):
+        return RAGSearchResponse(
+            query=query,
+            stock_code=stock_code,
+            trace_id=trace_id,
+            matches=[
+                RAGChunkMatch(
+                    id="chunk-1",
+                    document_id="doc-1",
+                    knowledge_base_id="kb-1",
+                    title="RAG 关联交易公告",
+                    content="RAG 检索到的关联交易公告正文。",
+                    source="RAG 测试库",
+                    source_type="announcement",
+                    stock_codes=[stock_code] if stock_code else [],
+                    similarity=0.91,
+                )
+            ],
+        )
+
+    match_to_evidence = staticmethod(RAGService.match_to_evidence)
+
+
 def test_langgraph_premarket_graph_contains_expected_nodes():
     graph = create_premarket_graph()
 
     assert graph.get_graph().nodes.keys() >= {
         "prepare_context",
         "collect_sources",
+        "persist_documents",
+        "retrieve_context",
         "summarize_with_llm",
         "compliance_check",
         "write_brief",
@@ -131,6 +174,41 @@ def test_langgraph_workflow_uses_llm_output_for_fact_only_brief():
     assert result.brief.stock_name == "利通电子"
     assert "今日公开消息" in result.brief.markdown
     assert "不构成投资建议" in result.brief.markdown
+
+
+def test_langgraph_persists_and_retrieves_rag_context_with_trace():
+    llm = FakePremarketLLM()
+    rag = FakeRAGService()
+    workflow = LangGraphPremarketWorkflow(
+        tools=[SampleStableNewsTool()],
+        repository=InMemoryEvidenceRepository(),
+        llm=llm,
+    )
+
+    result = asyncio.run(
+        workflow.run(
+            stock_code="603629",
+            trading_date=date(2026, 7, 6),
+            stock_context=StockContext(code="603629", name="利通电子"),
+            rag_service=rag,
+        )
+    )
+
+    assert rag.ingested >= 3
+    assert result.rag_trace_id
+    assert result.brief is not None
+    assert any(item.id == "rag_chunk-1" for item in result.evidence)
+    trace = default_rag_trace_store.get(result.rag_trace_id)
+    assert trace is not None
+    assert [step.name for step in trace.steps] == [
+        "prepare_context",
+        "collect_sources",
+        "persist_documents",
+        "retrieve_context",
+        "summarize_with_llm",
+        "compliance_check",
+        "write_brief",
+    ]
 
 
 def test_langgraph_compliance_removes_investment_advice_words():

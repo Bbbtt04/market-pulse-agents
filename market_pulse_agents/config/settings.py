@@ -20,6 +20,13 @@ class Settings:
     openai_api_key: str = ""
     openai_model: str = "gpt-4.1-mini"
     openai_base_url: str = ""
+    embedding_provider: str = "local_hash"
+    embedding_model: str = "local-char-ngram-v1"
+    embedding_dimensions: int = 384
+    embedding_api_key: str = ""
+    embedding_base_url: str = ""
+    rag_top_k: int = 8
+    rag_similarity_threshold: float = 0.12
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -38,6 +45,13 @@ class Settings:
             openai_api_key=_env("OPENAI_API_KEY", ""),
             openai_model=_env("OPENAI_MODEL", cls.openai_model),
             openai_base_url=_env("OPENAI_BASE_URL", ""),
+            embedding_provider=_env("EMBEDDING_PROVIDER", cls.embedding_provider),
+            embedding_model=_env("EMBEDDING_MODEL", cls.embedding_model),
+            embedding_dimensions=int(_env("EMBEDDING_DIMENSIONS", str(cls.embedding_dimensions))),
+            embedding_api_key=_env("EMBEDDING_API_KEY", ""),
+            embedding_base_url=_env("EMBEDDING_BASE_URL", ""),
+            rag_top_k=int(_env("RAG_TOP_K", str(cls.rag_top_k))),
+            rag_similarity_threshold=float(_env("RAG_SIMILARITY_THRESHOLD", str(cls.rag_similarity_threshold))),
         )
 
 
