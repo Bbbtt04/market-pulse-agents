@@ -101,7 +101,7 @@ def create_router(
     @router.get("/api/rag/knowledge-bases", response_model=list[RAGKnowledgeBase])
     async def list_rag_knowledge_bases(token: Annotated[str, Header(alias="Authorization")] = "") -> list[RAGKnowledgeBase]:
         service = _rag(token, rag_service_factory, settings)
-        return await asyncio.to_thread(service.repository.list_knowledge_bases)
+        return await _call_rag(asyncio.to_thread(service.repository.list_knowledge_bases))
 
     @router.get("/api/debug/rag/status", response_model=RAGStatus)
     async def get_rag_status(token: Annotated[str, Header(alias="Authorization")] = "") -> RAGStatus:
@@ -139,7 +139,7 @@ def create_router(
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> list[RAGDocument]:
         service = _rag(token, rag_service_factory, settings)
-        return await asyncio.to_thread(service.repository.list_documents, knowledge_base_id, q, limit)
+        return await _call_rag(asyncio.to_thread(service.repository.list_documents, knowledge_base_id, q, limit))
 
     @router.get("/api/rag/search", response_model=RAGSearchResponse)
     async def search_rag(
@@ -152,13 +152,15 @@ def create_router(
         service = _rag(token, rag_service_factory, settings)
         trace_id = str(uuid4())
         default_rag_trace_store.start(trace_id, stock_code=stock_code)
-        return await asyncio.to_thread(
-            service.search,
-            q,
-            trace_id,
-            stock_code=stock_code,
-            knowledge_base_id=knowledge_base_id,
-            top_k=limit,
+        return await _call_rag(
+            asyncio.to_thread(
+                service.search,
+                q,
+                trace_id,
+                stock_code=stock_code,
+                knowledge_base_id=knowledge_base_id,
+                top_k=limit,
+            )
         )
 
     @router.get("/api/debug/rag/traces/{trace_id}", response_model=RAGTrace)
@@ -265,6 +267,14 @@ async def _call_portal(coro):
         return await coro
     except UserPortalConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except SupabaseRestError as exc:
+        status_code = exc.status_code if 400 <= exc.status_code < 500 else 502
+        raise HTTPException(status_code=status_code, detail=exc.message) from exc
+
+
+async def _call_rag(coro):
+    try:
+        return await coro
     except SupabaseRestError as exc:
         status_code = exc.status_code if 400 <= exc.status_code < 500 else 502
         raise HTTPException(status_code=status_code, detail=exc.message) from exc
