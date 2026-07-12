@@ -30,7 +30,7 @@ DEEPSEEK_MODEL=deepseek-chat
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 ```
 
-The backend reads the key from the project root `.env`. Do not put it in frontend variables or commit it. OpenAI remains available by setting `LLM_PROVIDER=openai` with `OPENAI_API_KEY` and `OPENAI_MODEL`. `LLM_PROVIDER=rule` is reserved for explicit offline tests. A selected provider without its API key produces a configuration error instead of silently using rule-based analysis.
+The backend reads the key from the project root `.env`. Do not put it in frontend variables or commit it. OpenAI remains available by setting `LLM_PROVIDER=openai` with `OPENAI_API_KEY` and `OPENAI_MODEL`. A selected provider without its API key produces a configuration error.
 
 前端开发：
 

@@ -14,7 +14,7 @@
 - API keys are backend-only and must not be written to source control or returned by an API.
 - The existing factual prompt, evidence IDs, compliance check, and brief renderer remain unchanged.
 - Automated tests must not make a real DeepSeek request.
-- Explicit `LLM_PROVIDER=rule` is allowed for offline tests; it is not an implicit fallback for configured providers.
+- Offline tests inject a fake implementation of the `PremarketLLM` protocol; no rule-based provider exists.
 
 ---
 
@@ -32,21 +32,21 @@
 
 - [ ] **Step 1: Write failing provider-selection tests**
 
-Add tests that construct `Settings(llm_provider="deepseek", deepseek_api_key="test-key")`, assert the factory returns the OpenAI-compatible LLM with DeepSeek defaults, assert missing DeepSeek key raises `LLMProviderConfigurationError`, assert OpenAI settings still work, and assert `llm_provider="rule"` explicitly returns `RuleBasedPremarketLLM`.
+Add tests that construct `Settings(llm_provider="deepseek", deepseek_api_key="test-key")`, assert the factory returns the OpenAI-compatible LLM with DeepSeek defaults, assert missing DeepSeek key raises `LLMProviderConfigurationError`, assert OpenAI settings still work, and assert unsupported providers raise `LLMProviderConfigurationError`.
 
 - [ ] **Step 2: Run the focused tests and verify the new cases fail**
 
 Run:
 
 ```powershell
-$env:LLM_PROVIDER='rule'; python -m pytest tests/test_langgraph_workflow.py -q
+python -m pytest tests/test_langgraph_workflow.py -q
 ```
 
 Expected: the new imports/settings/factory assertions fail before implementation.
 
 - [ ] **Step 3: Implement settings and the provider factory**
 
-Add environment parsing for `LLM_PROVIDER`, `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL`, and `OPENAI_BASE_URL`. The factory must normalize the provider name, validate the selected key, return `RuleBasedPremarketLLM` only for explicit `rule`, and raise `LLMProviderConfigurationError` for missing keys or unknown names.
+Add environment parsing for `LLM_PROVIDER`, `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL`, and `OPENAI_BASE_URL`. The factory must normalize the provider name, validate the selected key, support only `deepseek` and `openai`, and raise `LLMProviderConfigurationError` for missing keys or unknown names.
 
 - [ ] **Step 4: Run the focused tests and verify they pass**
 
@@ -77,7 +77,7 @@ Patch the `langchain_openai.ChatOpenAI` constructor in a focused test and assert
 - [ ] **Step 2: Run the focused client test and verify it fails**
 
 ```powershell
-$env:LLM_PROVIDER='rule'; python -m pytest tests/test_langgraph_workflow.py -q
+python -m pytest tests/test_langgraph_workflow.py -q
 ```
 
 Expected: the constructor assertion fails because the current client has no base URL parameter.
@@ -89,7 +89,7 @@ Pass `base_url` to `ChatOpenAI` only when it is non-empty. Replace the old OpenA
 - [ ] **Step 4: Run focused and regression tests**
 
 ```powershell
-$env:LLM_PROVIDER='rule'; python -m pytest tests/test_langgraph_workflow.py tests/test_workflow.py tests/test_api.py -q
+python -m pytest tests/test_langgraph_workflow.py tests/test_workflow.py tests/test_api.py -q
 ```
 
 Expected: all tests pass and no live model request is made.
@@ -114,12 +114,12 @@ git commit -m "feat: route premarket summaries through selected LLM provider"
 
 - [ ] **Step 1: Add configuration examples and missing-key coverage**
 
-Document DeepSeek first, retain OpenAI as an alternative, and add a test for an unknown provider error. Do not add a real secret to `.env.example`, README, or tests.
+Document DeepSeek first, retain OpenAI as an alternative, and add a test for an unknown provider error. Use injected fake LLMs for offline tests. Do not add a real secret to `.env.example`, README, or tests.
 
 - [ ] **Step 2: Run the full test suite in explicit offline mode**
 
 ```powershell
-$env:LLM_PROVIDER='rule'; python -m pytest -q
+python -m pytest -q
 ```
 
 Expected: the full suite passes without external LLM calls.

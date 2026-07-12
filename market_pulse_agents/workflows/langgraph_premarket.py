@@ -11,7 +11,6 @@ from zoneinfo import ZoneInfo
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from market_pulse_agents.agents.news_analyst_agent import NewsAnalystAgent
 from market_pulse_agents.jobs.calendar import calculate_premarket_window
 from market_pulse_agents.repositories.evidence_repository import EvidenceRepository, InMemoryEvidenceRepository
 from market_pulse_agents.schemas.analysis import KeyEvent, NewsAnalysis
@@ -66,7 +65,9 @@ class LangGraphPremarketWorkflow:
     ) -> None:
         self._tools = tools
         self._repository = repository or InMemoryEvidenceRepository()
-        self._llm = llm or RuleBasedPremarketLLM()
+        if llm is None:
+            raise ValueError("llm is required; configure an LLM provider before creating the workflow")
+        self._llm = llm
         self._stock_context_service = stock_context_service or StockContextService()
         self._tz = tz or ZoneInfo("Asia/Shanghai")
         self._graph = create_premarket_graph(self)
@@ -203,35 +204,6 @@ def create_premarket_graph(workflow: LangGraphPremarketWorkflow | None = None):
 
 async def _passthrough(state: PremarketGraphState) -> PremarketGraphState:
     return state
-
-
-class RuleBasedPremarketLLM:
-    def __init__(self, analyst: NewsAnalystAgent | None = None) -> None:
-        self._analyst = analyst or NewsAnalystAgent()
-
-    def summarize(
-        self,
-        stock_context: StockContext,
-        evidence: Sequence[Evidence],
-        window: PremarketWindow,
-    ) -> PremarketLLMOutput:
-        analysis = self._analyst.analyze(stock_context, list(evidence))
-        lines = []
-        for event in analysis.key_events:
-            lines.append(
-                f"- {event.title}\n"
-                f"  - 摘要：{event.summary}\n"
-                f"  - 类型：{event.event_type}；情绪：{event.sentiment}；可信度：{event.confidence}\n"
-                f"  - 证据：{', '.join(event.evidence_ids)}"
-            )
-        if not lines:
-            lines.append("- 未发现新的高可信公开消息。")
-        markdown = "## 今日公开消息\n" + "\n".join(lines)
-        return PremarketLLMOutput(
-            title=f"{stock_context.name}盘前消息",
-            analysis=analysis,
-            factual_markdown=markdown,
-        )
 
 
 class OpenAIPremarketLLM:

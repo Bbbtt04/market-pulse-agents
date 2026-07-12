@@ -17,6 +17,7 @@ from market_pulse_agents.tools.finance_news.sample import SampleStableNewsTool
 from market_pulse_agents.tools.stock_context.service import StockContextService
 from market_pulse_agents.workflows.langgraph_premarket import (
     LangGraphPremarketWorkflow,
+    PremarketLLM,
 )
 from market_pulse_agents.workflows.llm_provider import create_premarket_llm
 
@@ -78,7 +79,11 @@ class PremarketWorkflow:
         return []
 
 
-def create_default_workflow(use_live_sources: bool = False) -> LangGraphPremarketWorkflow:
+def create_default_workflow(
+    use_live_sources: bool = False,
+    *,
+    llm: PremarketLLM | None = None,
+) -> LangGraphPremarketWorkflow:
     tools: list[SourceTool] = []
     if use_live_sources:
         from market_pulse_agents.tools.finance_news.cninfo import CninfoAnnouncementTool
@@ -100,13 +105,13 @@ def create_default_workflow(use_live_sources: bool = False) -> LangGraphPremarke
 
     repository = InMemoryEvidenceRepository()
     settings = Settings.from_env()
-    llm = _create_default_llm(settings)
+    resolved_llm = llm or _create_default_llm(settings)
     stock_context_service = StockContextService() if use_live_sources else StockContextService(live_lookup=None)
     return LangGraphPremarketWorkflow(
         tools=tools,
         repository=repository,
         stock_context_service=stock_context_service,
-        llm=llm,
+        llm=resolved_llm,
     )
 
 

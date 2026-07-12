@@ -4,7 +4,6 @@ from market_pulse_agents.config.settings import Settings
 from market_pulse_agents.workflows.langgraph_premarket import (
     OpenAIPremarketLLM,
     PremarketLLM,
-    RuleBasedPremarketLLM,
 )
 
 
@@ -14,8 +13,6 @@ class LLMProviderConfigurationError(RuntimeError):
 
 def create_premarket_llm(settings: Settings) -> PremarketLLM:
     provider = settings.llm_provider.strip().lower()
-    if provider == "rule":
-        return RuleBasedPremarketLLM()
     if provider == "deepseek":
         return OpenAIPremarketLLM(
             api_key=_require_key(settings.deepseek_api_key, "DEEPSEEK_API_KEY"),
@@ -30,7 +27,7 @@ def create_premarket_llm(settings: Settings) -> PremarketLLM:
         )
     raise LLMProviderConfigurationError(
         f"Unsupported LLM_PROVIDER '{settings.llm_provider}'. "
-        "Use 'deepseek', 'openai', or explicit offline mode 'rule'."
+        "Use 'deepseek' or 'openai'."
     )
 
 

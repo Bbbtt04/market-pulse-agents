@@ -2,7 +2,7 @@
 
 ## Goal
 
-Make the LangGraph premarket workflow use a configured LLM provider for factual brief generation. DeepSeek is the first provider, while the existing OpenAI-compatible path remains available for later switching. When LLM configuration is missing or invalid, the application must report a configuration error instead of silently falling back to rule-based analysis.
+Make the LangGraph premarket workflow use a configured LLM provider for factual brief generation. DeepSeek is the first provider, while the existing OpenAI-compatible path remains available for later switching. When LLM configuration is missing or invalid, the application must report a configuration error.
 
 ## Configuration
 
@@ -43,7 +43,7 @@ DeepSeek uses its OpenAI-compatible endpoint through `ChatOpenAI` with `base_url
 
 - `LLM_PROVIDER=deepseek` without `DEEPSEEK_API_KEY` fails configuration clearly.
 - An unsupported provider fails configuration clearly.
-- Missing `langchain-openai` or provider initialization errors are surfaced instead of selecting `RuleBasedPremarketLLM`.
+- Missing `langchain-openai` or provider initialization errors are surfaced directly.
 - Source collection failures still degrade the run as they do today; this change only removes silent LLM fallback.
 
 ## Verification
