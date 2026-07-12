@@ -307,6 +307,36 @@ input:focus {
   font-weight: 700;
 }
 
+.rag-status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #c9d8d0;
+  border-radius: 8px;
+  background: #eef8f2;
+  color: #255e3d;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.rag-status-banner.warning {
+  border-color: #efc7b4;
+  background: #fff5ef;
+  color: #8f3d24;
+}
+
+.rag-status-banner .status-dot {
+  flex: 0 0 auto;
+  margin-top: 5px;
+  background: #2f8d50;
+}
+
+.rag-status-banner.warning .status-dot {
+  background: #c05b35;
+}
+
 .workspace {
   display: grid;
   grid-template-columns: minmax(280px, 0.82fr) minmax(360px, 1.08fr) minmax(360px, 1.1fr);

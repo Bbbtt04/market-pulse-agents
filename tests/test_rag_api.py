@@ -88,3 +88,15 @@ def test_rag_knowledge_base_and_search_endpoints_return_debug_data():
     assert documents.json()[0]["title"] == "利通电子公告"
     assert search.status_code == 200
     assert search.json()["matches"][0]["similarity"] == 0.9
+
+
+def test_rag_status_endpoint_exposes_database_and_embedding_diagnostics():
+    client = create_test_client()
+
+    response = client.get("/api/debug/rag/status", headers={"Authorization": "Bearer test"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["database_available"] is True
+    assert body["knowledge_base_count"] == 1
+    assert body["embedding_dimensions"] == 384

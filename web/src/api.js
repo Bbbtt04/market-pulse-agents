@@ -105,6 +105,12 @@ export function fetchRagKnowledgeBases(token) {
   });
 }
 
+export function fetchRagStatus(token) {
+  return request('/api/debug/rag/status', {
+    headers: authHeaders(token),
+  });
+}
+
 export function fetchRagDocuments(token, knowledgeBaseId, query = '') {
   const params = new URLSearchParams();
   if (query) params.set('q', query);

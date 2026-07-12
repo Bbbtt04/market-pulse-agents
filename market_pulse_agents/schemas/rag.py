@@ -65,6 +65,17 @@ class RAGSearchResponse(BaseModel):
     matches: list[RAGChunkMatch] = Field(default_factory=list)
 
 
+class RAGStatus(BaseModel):
+    embedding_provider: str
+    embedding_model: str
+    embedding_dimensions: int
+    top_k: int
+    similarity_threshold: float
+    database_available: bool
+    knowledge_base_count: int = 0
+    error: str | None = None
+
+
 class RAGIngestionSummary(BaseModel):
     trace_id: str
     knowledge_base_id: str | None = None

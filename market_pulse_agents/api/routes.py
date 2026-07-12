@@ -8,10 +8,10 @@ from uuid import uuid4
 from fastapi import APIRouter, Header, HTTPException, Query
 
 from market_pulse_agents.config.settings import Settings
-from market_pulse_agents.repositories.supabase import SupabaseRestError
+from market_pulse_agents.repositories.supabase import SupabaseRestClient, SupabaseRestError
 from market_pulse_agents.schemas.evidence import Evidence
 from market_pulse_agents.schemas.job import PremarketRunRequest, PremarketRunResult
-from market_pulse_agents.schemas.rag import RAGDocument, RAGKnowledgeBase, RAGSearchResponse, RAGTrace
+from market_pulse_agents.schemas.rag import RAGDocument, RAGKnowledgeBase, RAGSearchResponse, RAGStatus, RAGTrace
 from market_pulse_agents.schemas.stock import BoardRef, StockContext
 from market_pulse_agents.schemas.user_portal import (
     NotificationSettings,
@@ -102,6 +102,34 @@ def create_router(
     async def list_rag_knowledge_bases(token: Annotated[str, Header(alias="Authorization")] = "") -> list[RAGKnowledgeBase]:
         service = _rag(token, rag_service_factory, settings)
         return await asyncio.to_thread(service.repository.list_knowledge_bases)
+
+    @router.get("/api/debug/rag/status", response_model=RAGStatus)
+    async def get_rag_status(token: Annotated[str, Header(alias="Authorization")] = "") -> RAGStatus:
+        _bearer_token(token)
+        try:
+            service = _rag(token, rag_service_factory, settings)
+            knowledge_bases = await asyncio.to_thread(service.repository.list_knowledge_bases)
+            embeddings = getattr(service, "embeddings", None)
+            return RAGStatus(
+                embedding_provider=settings.embedding_provider,
+                embedding_model=getattr(embeddings, "model", settings.embedding_model),
+                embedding_dimensions=getattr(embeddings, "dimensions", settings.embedding_dimensions),
+                top_k=settings.rag_top_k,
+                similarity_threshold=settings.rag_similarity_threshold,
+                database_available=True,
+                knowledge_base_count=len(knowledge_bases),
+            )
+        except (HTTPException, SupabaseRestError, ValueError) as exc:
+            error = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            return RAGStatus(
+                embedding_provider=settings.embedding_provider,
+                embedding_model=settings.embedding_model,
+                embedding_dimensions=settings.embedding_dimensions,
+                top_k=settings.rag_top_k,
+                similarity_threshold=settings.rag_similarity_threshold,
+                database_available=False,
+                error=error,
+            )
 
     @router.get("/api/rag/knowledge-bases/{knowledge_base_id}/documents", response_model=list[RAGDocument])
     async def list_rag_documents(

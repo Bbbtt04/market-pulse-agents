@@ -35,6 +35,7 @@ import {
   searchMarketStocks,
   updateNotificationSettings,
   fetchRagKnowledgeBases,
+  fetchRagStatus,
   fetchRagDocuments,
   searchRag,
   fetchRagTrace,
@@ -158,6 +159,7 @@ function KnowledgeBasePage({ session }) {
   const [stockCode, setStockCode] = useState('603629');
   const [searchResults, setSearchResults] = useState([]);
   const [trace, setTrace] = useState(null);
+  const [ragStatus, setRagStatus] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
@@ -165,6 +167,8 @@ function KnowledgeBasePage({ session }) {
     setBusy('knowledge');
     setError('');
     try {
+      const status = await fetchRagStatus(token);
+      setRagStatus(status);
       const rows = await fetchRagKnowledgeBases(token);
       setKnowledgeBases(rows);
       setActiveKnowledgeBaseId((current) => rows.some((item) => item.id === current) ? current : rows[0]?.id || '');
@@ -256,6 +260,16 @@ function KnowledgeBasePage({ session }) {
         </div>
       )}
       {error && <div className="global-error"><AlertTriangle size={18} /><span>{error}</span></div>}
+      {ragStatus && (
+        <div className={`rag-status-banner ${ragStatus.database_available ? 'ready' : 'warning'}`} role="status">
+          <span className="status-dot" />
+          <span>
+            {ragStatus.database_available
+              ? `RAG 已连接 · ${ragStatus.embedding_model} · ${ragStatus.embedding_dimensions}d · ${ragStatus.knowledge_base_count} 个知识库`
+              : `RAG 数据库未就绪：${ragStatus.error || '请执行 Supabase RAG 迁移脚本'}`}
+          </span>
+        </div>
+      )}
 
       <section className="knowledge-layout">
         <aside className="panel knowledge-sidebar">

@@ -40,6 +40,8 @@ The default `local_hash` embedding provider is deterministic and requires no sec
 
 After a logged-in user runs the watchlist workflow, the app writes collected evidence into the user's RAG knowledge base, creates chunks and vectors, retrieves matching chunks before the LLM node, and stores a `rag_trace_id` on the brief. Open `#/knowledge` from the workbench to inspect documents, run retrieval tests, and view trace steps.
 
+The knowledge page calls `/api/debug/rag/status` first. It reports the embedding model, vector dimension, knowledge-base count, and a readable Supabase migration error when the RAG tables are not ready.
+
 前端开发：
 
 ```bash
