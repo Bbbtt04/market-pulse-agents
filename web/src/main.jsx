@@ -29,6 +29,7 @@ import {
   addWatchlistStock,
   deleteWatchlistStock,
   fetchDebugEvidence,
+  debugSourceCollection,
   fetchPremarketToday,
   fetchWatchlist,
   runWatchlist,
@@ -123,6 +124,9 @@ function App() {
 
   if (route === '#/knowledge') {
     return <KnowledgeBasePage session={session} />;
+  }
+  if (route === '#/crawler-debug') {
+    return <SourceCollectionDebugPage session={session} />;
   }
 
   return <UserPortal session={session} />;
@@ -405,6 +409,106 @@ function KnowledgeBasePage({ session }) {
 
 function formatPercent(value) {
   return typeof value === 'number' ? `${(value * 100).toFixed(1)}%` : '-';
+}
+
+function SourceCollectionDebugPage({ session }) {
+  const token = session.access_token;
+  const [stockCode, setStockCode] = useState('603629');
+  const [stockName, setStockName] = useState('利通电子');
+  const [tradingDate, setTradingDate] = useState(todayInShanghai());
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function runCollection(event) {
+    event.preventDefault();
+    if (!stockCode.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const next = await debugSourceCollection(token, {
+        stock_code: stockCode.trim(),
+        stock_name: stockName.trim() || undefined,
+        trading_date: tradingDate || undefined,
+      });
+      setResult(next);
+    } catch (runError) {
+      setError(runError.message);
+      setResult(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="app-shell crawler-debug-shell" aria-busy={busy}>
+      <header className="topbar">
+        <div className="brand-row">
+          <span className="brand-mark">MP</span>
+          <div>
+            <h1>新闻采集调试</h1>
+            <p>{session.user.email} · 只采集，不调用 LLM</p>
+          </div>
+        </div>
+        <div className="top-actions">
+          <button className="icon-text-button" onClick={() => { window.location.hash = ''; }} type="button"><ArrowLeft size={16} />返回工作台</button>
+          <button className="icon-text-button" onClick={() => { window.location.hash = '#/knowledge'; }} type="button"><Database size={16} />RAG 知识库</button>
+          <button className="icon-button" onClick={() => supabase.auth.signOut()} type="button" title="退出"><LogOut size={18} /></button>
+        </div>
+      </header>
+
+      {busy && <div className="request-status" role="status" aria-live="polite"><Loader2 className="spin" size={16} /><span>正在逐个调用新闻源并整理返回结果...</span></div>}
+      {error && <div className="global-error"><AlertTriangle size={18} /><span>{error}</span></div>}
+
+      <section className="crawler-debug-controls panel">
+        <div className="panel-heading">
+          <div><h2>按股票查看采集结果</h2><p>展示每个数据源的返回标题、时间、摘要、链接和失败原因。</p></div>
+          <Activity size={18} />
+        </div>
+        <form className="crawler-debug-form" onSubmit={runCollection}>
+          <label>股票代码<input value={stockCode} onChange={(event) => setStockCode(event.target.value)} placeholder="603629" /></label>
+          <label>股票名称<input value={stockName} onChange={(event) => setStockName(event.target.value)} placeholder="利通电子" /></label>
+          <label>盘前日期<input type="date" value={tradingDate} onChange={(event) => setTradingDate(event.target.value)} /></label>
+          <button className="primary-button" disabled={busy || !stockCode.trim()} type="submit">{busy ? <Loader2 className="spin" size={16} /> : <Play size={16} />}开始采集</button>
+        </form>
+      </section>
+
+      {result && <>
+        <section className="crawler-debug-summary">
+          <div><strong>{result.sources.length}</strong><span>数据源</span></div>
+          <div><strong>{result.evidence.length}</strong><span>最终证据</span></div>
+          <div><strong>{result.sources.reduce((total, item) => total + item.returned_count, 0)}</strong><span>来源返回</span></div>
+          <div><strong>{result.warnings.length}</strong><span>告警</span></div>
+          <div className="trace-id"><strong>Trace</strong><span>{result.trace_id}</span></div>
+        </section>
+        <section className="source-debug-list">
+          {result.sources.map((source) => <article className="panel source-debug-card" key={source.tool_name}>
+            <div className="source-debug-heading">
+              <div><h2>{source.source}</h2><p>{source.tool_name} · {source.description}</p></div>
+              <span className={`pill ${source.status === 'failed' ? 'failed' : source.status === 'empty' ? 'degraded' : 'completed'}`}>{source.status === 'failed' ? '失败' : source.status === 'empty' ? '无结果' : `${source.returned_count} 条`}</span>
+            </div>
+            {source.error_message && <div className="source-error"><AlertTriangle size={15} />{source.error_code || 'source_error'}: {source.error_message}</div>}
+            <div className="source-debug-stats">
+              <span>原始 {source.raw_count ?? '-'}</span>
+              <span>匹配 {source.matched_count ?? source.returned_count}</span>
+              <span>过滤 {source.filtered_count ?? '-'}</span>
+              {source.filter_strategy && <span>规则：{source.filter_strategy}</span>}
+            </div>
+            <div className="source-debug-items">
+              {source.items.map((item, index) => <article className="source-debug-item" key={`${source.tool_name}-${index}-${item.title}`}>
+                <div className="source-debug-item-title"><strong>{item.title || '无标题'}</strong>{item.url && <a href={item.url} target="_blank" rel="noreferrer" title="打开原文"><ExternalLink size={14} /></a>}</div>
+                <p>{item.text_preview || '无摘要'}</p>
+                <small>{item.source_type} · {formatDateTime(item.published_at) || '无发布时间'} · 相关 {formatPercent(item.relevance_score)} · 可信 {formatPercent(item.credibility_score)}</small>
+              </article>)}
+              {!source.items.length && <div className="empty-state">该数据源本次没有返回可用新闻。</div>}
+            </div>
+            {Object.keys(source.meta || {}).length > 0 && <details className="raw-meta"><summary>采集元数据</summary><pre>{JSON.stringify(source.meta, null, 2)}</pre></details>}
+          </article>)}
+        </section>
+      </>}
+      {!result && !busy && <div className="empty-state large crawler-debug-empty"><Search size={22} /><span>输入股票并开始采集，查看各新闻源实际返回的内容。</span></div>}
+    </main>
+  );
 }
 
 function AuthPanel() {
@@ -835,6 +939,10 @@ function UserPortal({ session }) {
           <button className="icon-text-button" onClick={() => { window.location.hash = '#/knowledge'; }} type="button">
             <Database size={16} />
             知识库
+          </button>
+          <button className="icon-text-button" onClick={() => { window.location.hash = '#/crawler-debug'; }} type="button">
+            <Activity size={16} />
+            采集调试
           </button>
           <button className="icon-text-button" onClick={loadData} disabled={busy === 'refresh'} type="button">
             {busy === 'refresh' ? <Loader2 className="spin" size={16} /> : <RefreshCw size={16} />}

@@ -99,6 +99,14 @@ export function fetchDebugEvidence(filters = {}) {
   return request(`/api/debug/evidence${suffix}`);
 }
 
+export function debugSourceCollection(token, payload) {
+  return request('/api/debug/source-collection', {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify(payload),
+  });
+}
+
 export function fetchRagKnowledgeBases(token) {
   return request('/api/rag/knowledge-bases', {
     headers: authHeaders(token),

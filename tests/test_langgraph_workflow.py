@@ -201,8 +201,10 @@ def test_langgraph_persists_and_retrieves_rag_context_with_trace():
     assert any(item.id == "rag_chunk-1" for item in result.evidence)
     trace = default_rag_trace_store.get(result.rag_trace_id)
     assert trace is not None
-    assert [step.name for step in trace.steps] == [
-        "prepare_context",
+    step_names = [step.name for step in trace.steps]
+    assert step_names[0] == "prepare_context"
+    assert "source:sample_stable_news" in step_names
+    assert step_names[-6:] == [
         "collect_sources",
         "persist_documents",
         "retrieve_context",

@@ -42,6 +42,8 @@ After a logged-in user runs the watchlist workflow, the app writes collected evi
 
 The knowledge page calls `/api/debug/rag/status` first. It reports the embedding model, vector dimension, knowledge-base count, and a readable Supabase migration error when the RAG tables are not ready.
 
+For crawler inspection, open `#/crawler-debug` from the workbench. It runs source collection for one stock without calling the LLM and shows each source's raw count, matched count, filtered count, filter strategy, returned headlines, timestamps, summaries, links, metadata, and errors. The same result is available at `POST /api/debug/source-collection`.
+
 前端开发：
 
 ```bash

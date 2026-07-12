@@ -20,6 +20,11 @@ from market_pulse_agents.schemas.job import PremarketRunResult, PremarketWindow
 from market_pulse_agents.schemas.rag import RAGIngestionSummary
 from market_pulse_agents.schemas.push import PushMessage, PushSource
 from market_pulse_agents.schemas.stock import StockContext
+from market_pulse_agents.schemas.source_debug import (
+    SourceCollectionDebugResponse,
+    SourceDebugItem,
+    SourceDebugRecord,
+)
 from market_pulse_agents.tools.base import SourceTool, ToolRunContext
 from market_pulse_agents.tools.finance_news.relevance import normalize_context_topic
 from market_pulse_agents.tools.stock_context.service import StockContextService
@@ -59,6 +64,7 @@ class PremarketGraphState(TypedDict, total=False):
     rag_service: RAGService | None
     rag_trace_id: str | None
     rag_ingestion: RAGIngestionSummary | None
+    source_debug: list[SourceDebugRecord]
 
 
 class LangGraphPremarketWorkflow:
@@ -114,6 +120,32 @@ class LangGraphPremarketWorkflow:
     def list_evidence(self) -> list[Evidence]:
         return self._repository.list_all()
 
+    async def debug_collect_sources(
+        self,
+        stock_code: str,
+        trading_date: date | None = None,
+        stock_context: StockContext | None = None,
+    ) -> SourceCollectionDebugResponse:
+        state = await self.prepare_context(
+            {
+                "stock_code": stock_code,
+                "trading_date": trading_date,
+                "provided_stock_context": stock_context,
+                "warnings": [],
+                "evidence": [],
+            }
+        )
+        state = await self.collect_sources(state)
+        return SourceCollectionDebugResponse(
+            trace_id=state["tool_ctx"].trace_id,
+            stock_code=state["stock_context"].code,
+            trading_date=state["window"].trading_date,
+            window=state["window"],
+            sources=state.get("source_debug", []),
+            evidence=state.get("evidence", []),
+            warnings=state.get("warnings", []),
+        )
+
     async def prepare_context(self, state: PremarketGraphState) -> PremarketGraphState:
         target_date = state.get("trading_date") or date.today()
         stock_context = state.get("provided_stock_context") or self._stock_context_service.get_context(state["stock_code"])
@@ -148,12 +180,67 @@ class LangGraphPremarketWorkflow:
     async def collect_sources(self, state: PremarketGraphState) -> PremarketGraphState:
         tool_ctx = state["tool_ctx"]
         outcomes = []
+        source_debug: list[SourceDebugRecord] = []
         for tool in self._tools:
             try:
                 result = await tool.run({"stock_code": state["stock_context"].code}, tool_ctx)
             except Exception as exc:  # noqa: BLE001 - source failures must degrade the job
+                record = SourceDebugRecord(
+                    tool_name=tool.name,
+                    source=tool.name,
+                    description=tool.description,
+                    status="failed",
+                    error_code="exception",
+                    error_message=str(exc),
+                )
+                source_debug.append(record)
+                default_rag_trace_store.record(
+                    tool_ctx.trace_id,
+                    f"source:{tool.name}",
+                    "failed",
+                    input_summary=_source_debug_input(tool_ctx),
+                    output_summary=record.model_dump(mode="json"),
+                    error=str(exc),
+                )
                 outcomes.append(f"{tool.name}: exception {exc}")
                 continue
+            drafts = result.data or []
+            record = SourceDebugRecord(
+                tool_name=tool.name,
+                source=result.source,
+                description=tool.description,
+                status="completed" if drafts else "empty",
+                returned_count=len(drafts),
+                raw_count=result.meta.raw_count if result.meta else None,
+                matched_count=result.meta.matched_count if result.meta else None,
+                filtered_count=result.meta.filtered_count if result.meta else None,
+                filter_strategy=result.meta.filter_strategy if result.meta else None,
+                items=[
+                    SourceDebugItem(
+                        title=item.title,
+                        source_type=item.source_type.value,
+                        url=item.url,
+                        published_at=item.published_at,
+                        stock_codes=item.stock_codes,
+                        text_preview=item.text[:320],
+                        relevance_score=item.relevance_score,
+                        credibility_score=item.credibility_score,
+                    )
+                    for item in drafts
+                ],
+                meta=result.meta.model_dump(mode="json") if result.meta else {},
+                error_code=result.error.code if result.error else None,
+                error_message=result.error.message if result.error else None,
+            )
+            source_debug.append(record)
+            default_rag_trace_store.record(
+                tool_ctx.trace_id,
+                f"source:{tool.name}",
+                "completed" if result.ok else "failed",
+                input_summary=_source_debug_input(tool_ctx),
+                output_summary=record.model_dump(mode="json"),
+                error=result.error.message if result.error else None,
+            )
             if not result.ok:
                 if result.error is None:
                     outcomes.append(f"{result.source}: unknown error")
@@ -170,12 +257,17 @@ class LangGraphPremarketWorkflow:
             "collect_sources",
             "completed",
             input_summary={"tool_count": len(self._tools)},
-            output_summary={"evidence_count": len(evidence), "warning_count": len(warnings)},
+            output_summary={
+                "evidence_count": len(evidence),
+                "warning_count": len(warnings),
+                "sources": [item.model_dump(mode="json") for item in source_debug],
+            },
         )
         return {
             **state,
             "evidence": evidence,
             "warnings": [*state.get("warnings", []), *warnings],
+            "source_debug": source_debug,
         }
 
     async def persist_rag_documents(self, state: PremarketGraphState) -> PremarketGraphState:
@@ -316,6 +408,14 @@ def create_premarket_graph(workflow: LangGraphPremarketWorkflow | None = None):
 
 async def _passthrough(state: PremarketGraphState) -> PremarketGraphState:
     return state
+
+
+def _source_debug_input(ctx: ToolRunContext) -> dict[str, str]:
+    return {
+        "stock_code": ctx.stock_context.code if ctx.stock_context else "",
+        "window_start": ctx.window_start.isoformat(),
+        "window_end": ctx.window_end.isoformat(),
+    }
 
 
 class OpenAIPremarketLLM:

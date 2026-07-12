@@ -14,6 +14,7 @@ from market_pulse_agents.schemas.evidence import Evidence
 from market_pulse_agents.schemas.job import PremarketRunRequest, PremarketRunResult
 from market_pulse_agents.schemas.rag import RAGDocument, RAGKnowledgeBase, RAGSearchResponse, RAGStatus, RAGTrace
 from market_pulse_agents.schemas.stock import BoardRef, StockContext
+from market_pulse_agents.schemas.source_debug import SourceCollectionDebugResponse
 from market_pulse_agents.schemas.user_portal import (
     NotificationSettings,
     NotificationSettingsUpdate,
@@ -100,6 +101,25 @@ def create_router(
             ]
         rows.sort(key=lambda item: item.fetched_at, reverse=True)
         return rows[:limit]
+
+    @router.post("/api/debug/source-collection", response_model=SourceCollectionDebugResponse)
+    @router.post("/api/debug/crawler/sources", response_model=SourceCollectionDebugResponse)
+    async def debug_source_collection(
+        request: PremarketRunRequest,
+        token: Annotated[str, Header(alias="Authorization")] = "",
+    ) -> SourceCollectionDebugResponse:
+        _bearer_token(token)
+        if workflow is None or not hasattr(workflow, "debug_collect_sources"):
+            raise HTTPException(status_code=503, detail="Source collection workflow is not configured")
+        try:
+            return await workflow.debug_collect_sources(
+                stock_code=request.stock_code,
+                trading_date=request.trading_date,
+                stock_context=_request_stock_context(request),
+            )
+        except Exception as exc:  # noqa: BLE001 - debug endpoint must expose a useful diagnostic
+            logger.exception("Source collection debug failed")
+            raise HTTPException(status_code=500, detail=f"新闻采集调试失败：{type(exc).__name__}: {exc}") from exc
 
     @router.get("/api/rag/knowledge-bases", response_model=list[RAGKnowledgeBase])
     async def list_rag_knowledge_bases(token: Annotated[str, Header(alias="Authorization")] = "") -> list[RAGKnowledgeBase]:
