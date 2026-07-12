@@ -83,7 +83,8 @@ class SupabaseRAGRepository:
             "raw_text": evidence.text,
             "url": evidence.url,
             "author": evidence.author,
-            "published_at": _iso(evidence.published_at),
+            # Sources without a published timestamp still need a retrievable freshness boundary.
+            "published_at": _iso(evidence.published_at or evidence.fetched_at),
             "stock_codes": evidence.stock_codes,
             "boards": evidence.boards,
             "checksum": evidence.hash,
