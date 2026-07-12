@@ -171,6 +171,27 @@ grant select, insert, update, delete on public.rag_ingestion_runs to authenticat
 grant select, insert, update, delete on public.rag_retrieval_runs to authenticated;
 grant execute on function public.match_rag_chunks(extensions.vector(384), double precision, integer, text, uuid, timestamptz, timestamptz) to authenticated;
 
+drop policy if exists rag_knowledge_bases_select_own on public.rag_knowledge_bases;
+drop policy if exists rag_knowledge_bases_insert_own on public.rag_knowledge_bases;
+drop policy if exists rag_knowledge_bases_update_own on public.rag_knowledge_bases;
+drop policy if exists rag_knowledge_bases_delete_own on public.rag_knowledge_bases;
+drop policy if exists rag_documents_select_own on public.rag_documents;
+drop policy if exists rag_documents_insert_own on public.rag_documents;
+drop policy if exists rag_documents_update_own on public.rag_documents;
+drop policy if exists rag_documents_delete_own on public.rag_documents;
+drop policy if exists rag_chunks_select_own on public.rag_chunks;
+drop policy if exists rag_chunks_insert_own on public.rag_chunks;
+drop policy if exists rag_chunks_update_own on public.rag_chunks;
+drop policy if exists rag_chunks_delete_own on public.rag_chunks;
+drop policy if exists rag_ingestion_runs_select_own on public.rag_ingestion_runs;
+drop policy if exists rag_ingestion_runs_insert_own on public.rag_ingestion_runs;
+drop policy if exists rag_ingestion_runs_update_own on public.rag_ingestion_runs;
+drop policy if exists rag_ingestion_runs_delete_own on public.rag_ingestion_runs;
+drop policy if exists rag_retrieval_runs_select_own on public.rag_retrieval_runs;
+drop policy if exists rag_retrieval_runs_insert_own on public.rag_retrieval_runs;
+drop policy if exists rag_retrieval_runs_update_own on public.rag_retrieval_runs;
+drop policy if exists rag_retrieval_runs_delete_own on public.rag_retrieval_runs;
+
 create policy rag_knowledge_bases_select_own on public.rag_knowledge_bases for select to authenticated using ((select auth.uid()) = user_id);
 create policy rag_knowledge_bases_insert_own on public.rag_knowledge_bases for insert to authenticated with check ((select auth.uid()) = user_id);
 create policy rag_knowledge_bases_update_own on public.rag_knowledge_bases for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
