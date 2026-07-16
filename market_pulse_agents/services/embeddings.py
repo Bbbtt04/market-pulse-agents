@@ -4,7 +4,9 @@ import hashlib
 import math
 import re
 from collections.abc import Sequence
-from typing import Protocol
+from functools import lru_cache
+from threading import Lock
+from typing import Any, Callable, Protocol
 
 import requests
 
@@ -83,6 +85,90 @@ class OpenAICompatibleEmbeddingProvider:
         return self.embed_documents([text])[0]
 
 
+class Qwen3EmbeddingProvider:
+    """Lazy local Qwen3 embedding inference suitable for a single 8 GB GPU."""
+
+    DEFAULT_INSTRUCTION = (
+        "Given an A-share market query, retrieve relevant public announcements, "
+        "news, market events, and company evidence"
+    )
+
+    def __init__(
+        self,
+        model: str = "Qwen/Qwen3-Embedding-0.6B",
+        dimensions: int = 1024,
+        *,
+        device: str = "auto",
+        batch_size: int = 8,
+        max_length: int = 4096,
+        instruction: str = DEFAULT_INSTRUCTION,
+        model_factory: Callable[[], Any] | None = None,
+    ) -> None:
+        self.model = model
+        self.dimensions = dimensions
+        self.device = device
+        self.batch_size = batch_size
+        self.max_length = max_length
+        self.instruction = instruction
+        self._model_factory = model_factory
+        self._backend: Any | None = None
+        self._load_lock = Lock()
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        return self._encode(list(texts))
+
+    def embed_query(self, text: str) -> list[float]:
+        instructed = f"Instruct: {self.instruction}\nQuery: {text.strip()}"
+        return self._encode([instructed])[0]
+
+    def _encode(self, texts: list[str]) -> list[list[float]]:
+        backend = self._get_backend()
+        values = backend.encode(
+            texts,
+            batch_size=self.batch_size,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+            convert_to_numpy=True,
+        )
+        vectors = values.tolist() if hasattr(values, "tolist") else list(values)
+        vectors = [[float(value) for value in vector] for vector in vectors]
+        if any(len(vector) != self.dimensions for vector in vectors):
+            raise ValueError(
+                f"Qwen3 embedding dimension mismatch: expected {self.dimensions}, "
+                f"received {len(vectors[0]) if vectors else 0}"
+            )
+        return vectors
+
+    def _get_backend(self) -> Any:
+        if self._backend is not None:
+            return self._backend
+        with self._load_lock:
+            if self._backend is not None:
+                return self._backend
+            if self._model_factory is not None:
+                self._backend = self._model_factory()
+                return self._backend
+            try:
+                import torch
+                from sentence_transformers import SentenceTransformer
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Qwen3 embeddings require the local-rag dependencies. "
+                    "Run: pip install -e .[local-rag]"
+                ) from exc
+            device = self.device
+            if device == "auto":
+                device = "cuda" if torch.cuda.is_available() else "cpu"
+            model_kwargs = {"dtype": torch.float16} if device == "cuda" else {}
+            self._backend = SentenceTransformer(self.model, device=device, model_kwargs=model_kwargs)
+            self._backend.tokenizer.padding_side = "left"
+            self._backend.max_seq_length = self.max_length
+        return self._backend
+
+
+@lru_cache(maxsize=8)
 def create_embedding_provider(settings: Settings) -> EmbeddingProvider:
     provider = settings.embedding_provider.strip().lower()
     if provider == "local_hash":
@@ -93,6 +179,14 @@ def create_embedding_provider(settings: Settings) -> EmbeddingProvider:
             base_url=settings.embedding_base_url,
             model=settings.embedding_model,
             dimensions=settings.embedding_dimensions,
+        )
+    if provider in {"qwen3", "qwen3_local"}:
+        return Qwen3EmbeddingProvider(
+            model=settings.embedding_model,
+            dimensions=settings.embedding_dimensions,
+            device=settings.embedding_device,
+            batch_size=settings.embedding_batch_size,
+            max_length=settings.embedding_max_length,
         )
     raise ValueError(f"Unsupported EMBEDDING_PROVIDER '{settings.embedding_provider}'")
 

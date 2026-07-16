@@ -1,0 +1,1 @@
+"""Finance news source adapters."""

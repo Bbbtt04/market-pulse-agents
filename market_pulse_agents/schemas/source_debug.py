@@ -7,6 +7,9 @@ from pydantic import BaseModel, Field
 
 from market_pulse_agents.schemas.evidence import Evidence
 from market_pulse_agents.schemas.job import PremarketWindow
+from market_pulse_agents.schemas.stock import StockContext
+from market_pulse_agents.schemas.collection_batch import CollectionBatchStatus
+from market_pulse_agents.schemas.rag import RAGIngestionSummary
 
 
 class SourceDebugItem(BaseModel):
@@ -38,9 +41,16 @@ class SourceDebugRecord(BaseModel):
 
 class SourceCollectionDebugResponse(BaseModel):
     trace_id: str
-    stock_code: str
+    stock_code: str | None = None
+    watchlist: list[StockContext] = Field(default_factory=list)
     trading_date: date
     window: PremarketWindow
     sources: list[SourceDebugRecord] = Field(default_factory=list)
     evidence: list[Evidence] = Field(default_factory=list)
+    assignments: dict[str, list[str]] = Field(default_factory=dict)
+    agent_used: bool = False
     warnings: list[str] = Field(default_factory=list)
+    batch_id: str | None = None
+    batch_status: CollectionBatchStatus | None = None
+    knowledge_ingestion: RAGIngestionSummary | None = None
+    review_markdown_path: str | None = None

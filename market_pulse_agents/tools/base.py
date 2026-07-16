@@ -31,6 +31,17 @@ class ToolMeta(BaseModel):
     matched_count: int | None = None
     filtered_count: int | None = None
     filter_strategy: str | None = None
+    request_count: int | None = None
+    complete: bool | None = None
+    stop_reason: str | None = None
+
+
+class WindowedRows(BaseModel):
+    rows: list[dict]
+    raw_count: int
+    request_count: int
+    complete: bool
+    stop_reason: str
 
 
 class ToolResult(BaseModel, Generic[O]):

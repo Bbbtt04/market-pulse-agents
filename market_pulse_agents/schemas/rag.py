@@ -41,6 +41,18 @@ class RAGDocument(BaseModel):
     updated_at: datetime | None = None
 
 
+class RAGChunk(BaseModel):
+    id: str
+    document_id: str
+    knowledge_base_id: str
+    chunk_index: int = 0
+    content: str
+    token_count: int = 0
+    page_number: int | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None
+
+
 class RAGChunkMatch(BaseModel):
     id: str
     document_id: str
@@ -55,6 +67,10 @@ class RAGChunkMatch(BaseModel):
     chunk_index: int = 0
     page_number: int | None = None
     similarity: float = 0.0
+    dense_score: float | None = None
+    lexical_score: float | None = None
+    rrf_score: float | None = None
+    rerank_score: float | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -69,9 +85,13 @@ class RAGStatus(BaseModel):
     embedding_provider: str
     embedding_model: str
     embedding_dimensions: int
+    reranker_provider: str
+    reranker_model: str
     top_k: int
+    candidate_k: int
     similarity_threshold: float
     database_available: bool
+    hybrid_search_available: bool = False
     knowledge_base_count: int = 0
     error: str | None = None
 

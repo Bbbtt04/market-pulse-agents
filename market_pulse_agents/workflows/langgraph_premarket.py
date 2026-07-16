@@ -26,7 +26,7 @@ from market_pulse_agents.schemas.source_debug import (
     SourceDebugRecord,
 )
 from market_pulse_agents.tools.base import SourceTool, ToolRunContext
-from market_pulse_agents.tools.finance_news.relevance import normalize_context_topic
+from market_pulse_agents.tools.finance_news.relevance import normalize_context_topic, row_matches_context
 from market_pulse_agents.tools.stock_context.service import StockContextService
 from market_pulse_agents.services.rag import RAGService
 from market_pulse_agents.services.rag_trace import default_rag_trace_store
@@ -38,6 +38,28 @@ class PremarketLLMOutput(BaseModel):
     factual_markdown: str = Field(description="Fact-only markdown summary with source references.")
 
 
+class EvidenceRoute(BaseModel):
+    evidence_id: str
+    stock_codes: list[str] = Field(default_factory=list)
+    reason: str = ""
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class EvidenceRoutingOutput(BaseModel):
+    routes: list[EvidenceRoute] = Field(default_factory=list)
+
+
+class PremarketBatchRunResult(BaseModel):
+    trace_id: str
+    trading_date: date
+    window: PremarketWindow
+    results: dict[str, PremarketRunResult] = Field(default_factory=dict)
+    evidence: list[Evidence] = Field(default_factory=list)
+    source_debug: list[SourceDebugRecord] = Field(default_factory=list)
+    assignments: dict[str, list[str]] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+
+
 class PremarketLLM(Protocol):
     def summarize(
         self,
@@ -45,6 +67,14 @@ class PremarketLLM(Protocol):
         evidence: Sequence[Evidence],
         window: PremarketWindow,
     ) -> PremarketLLMOutput:
+        ...
+
+    def route_evidence(
+        self,
+        stocks: Sequence[StockContext],
+        evidence: Sequence[Evidence],
+        window: PremarketWindow,
+    ) -> EvidenceRoutingOutput:
         ...
 
 
@@ -115,6 +145,196 @@ class LangGraphPremarketWorkflow:
             warnings=warnings,
             brief=state.get("brief"),
             rag_trace_id=state.get("rag_trace_id"),
+        )
+
+    async def run_batch(
+        self,
+        stocks: Sequence[StockContext],
+        trading_date: date | None = None,
+        rag_service: RAGService | None = None,
+    ) -> PremarketBatchRunResult:
+        collection = await self._collect_and_route_batch(stocks, trading_date)
+        results: dict[str, PremarketRunResult] = {}
+        for stock in stocks:
+            stock_evidence = [item for item in collection.evidence if stock.code in item.stock_codes]
+            results[stock.code] = await self._run_from_evidence(
+                stock,
+                collection.window.trading_date,
+                stock_evidence,
+                collection.warnings,
+                rag_service,
+            )
+        return collection.model_copy(update={"results": results})
+
+    async def debug_collect_watchlist(
+        self,
+        stocks: Sequence[StockContext],
+        trading_date: date | None = None,
+    ) -> SourceCollectionDebugResponse:
+        collection = await self._collect_and_route_batch(
+            stocks,
+            trading_date,
+            allow_routing_failure=True,
+            route_with_llm=False,
+        )
+        return SourceCollectionDebugResponse(
+            trace_id=collection.trace_id,
+            watchlist=list(stocks),
+            trading_date=collection.trading_date,
+            window=collection.window,
+            sources=collection.source_debug,
+            evidence=collection.evidence,
+            assignments=collection.assignments,
+            agent_used=False,
+            warnings=collection.warnings,
+        )
+
+    async def _run_from_evidence(
+        self,
+        stock: StockContext,
+        trading_date: date,
+        evidence: Sequence[Evidence],
+        warnings: Sequence[str],
+        rag_service: RAGService | None,
+    ) -> PremarketRunResult:
+        state = await self.prepare_context(
+            {
+                "stock_code": stock.code,
+                "trading_date": trading_date,
+                "provided_stock_context": stock,
+                "warnings": list(warnings),
+                "evidence": list(evidence),
+                "rag_service": rag_service,
+            }
+        )
+        default_rag_trace_store.record(
+            state["tool_ctx"].trace_id,
+            "collect_sources",
+            "completed",
+            input_summary={"mode": "watchlist_batch"},
+            output_summary={"evidence_count": len(evidence)},
+        )
+        state = await self.persist_rag_documents(state)
+        state = await self.retrieve_rag_context(state)
+        state = await self.summarize_with_llm(state)
+        state = await self.compliance_check(state)
+        state = await self.write_brief(state)
+        final_evidence = state.get("evidence", [])
+        final_warnings = state.get("warnings", [])
+        return PremarketRunResult(
+            status="completed" if final_evidence else "degraded",
+            stock_code=stock.code,
+            trading_date=trading_date,
+            window=state["window"],
+            evidence=final_evidence,
+            warnings=final_warnings,
+            brief=state.get("brief"),
+            rag_trace_id=state.get("rag_trace_id"),
+        )
+
+    async def _collect_and_route_batch(
+        self,
+        stocks: Sequence[StockContext],
+        trading_date: date | None,
+        allow_routing_failure: bool = False,
+        route_with_llm: bool = True,
+    ) -> PremarketBatchRunResult:
+        target_date = trading_date or date.today()
+        window = calculate_premarket_window(target_date, tz=self._tz)
+        trace_id = str(uuid4())
+        batch_ctx = ToolRunContext(
+            trace_id=trace_id,
+            window_start=window.window_start,
+            window_end=window.window_end,
+            stock_context=None,
+        )
+        drafts: list[EvidenceDraft] = []
+        warnings: list[str] = []
+        source_debug: list[SourceDebugRecord] = []
+        for tool in self._tools:
+            aggregate_drafts: list[EvidenceDraft] = []
+            aggregate_results = []
+            if hasattr(tool, "run_all") and (getattr(tool, "scope", "stock") == "global" or not stocks):
+                try:
+                    aggregate_results.append(await tool.run_all(batch_ctx))
+                except Exception as exc:  # noqa: BLE001
+                    warnings.append(f"{tool.name}: exception {exc}")
+            elif stocks:
+                for stock in stocks:
+                    stock_ctx = ToolRunContext(
+                        trace_id=trace_id,
+                        window_start=window.window_start,
+                        window_end=window.window_end,
+                        stock_context=stock,
+                    )
+                    try:
+                        aggregate_results.append(await tool.run({"stock_code": stock.code}, stock_ctx))
+                    except Exception as exc:  # noqa: BLE001
+                        warnings.append(f"{tool.name}/{stock.code}: exception {exc}")
+            else:
+                continue
+            for result in aggregate_results:
+                if not result.ok:
+                    message = result.error.message if result.error else "unknown error"
+                    warnings.append(f"{result.source}: {message}")
+                    continue
+                aggregate_drafts.extend(result.data or [])
+            drafts.extend(aggregate_drafts)
+            source_debug.append(_aggregate_source_debug(tool, aggregate_results, aggregate_drafts))
+
+        temporary_evidence = InMemoryEvidenceRepository().upsert_many(drafts)
+        direct = [item for item in temporary_evidence if item.stock_codes]
+        global_evidence = [item for item in temporary_evidence if not item.stock_codes]
+        routing_candidates = _select_routing_candidates(stocks, global_evidence) if route_with_llm else []
+        routes = EvidenceRoutingOutput()
+        if route_with_llm and routing_candidates:
+            try:
+                routes = self._llm.route_evidence(stocks, routing_candidates, window)
+            except Exception as exc:  # noqa: BLE001 - debug collection must preserve full source output
+                message = _llm_failure_message(exc)
+                if not allow_routing_failure:
+                    raise RuntimeError(message) from exc
+                warnings.append(message)
+        valid_codes = {stock.code for stock in stocks}
+        routed_codes = {
+            route.evidence_id: [code for code in route.stock_codes if code in valid_codes]
+            for route in routes.routes
+        }
+        routed_drafts = [
+            EvidenceDraft.model_validate(
+                {
+                    **item.model_dump(exclude={"id", "fetched_at", "hash"}),
+                    "stock_codes": routed_codes.get(item.id, item.stock_codes),
+                }
+            )
+            for item in [*direct, *global_evidence]
+            if not route_with_llm or item.stock_codes or routed_codes.get(item.id)
+        ]
+        evidence = self._repository.upsert_many(routed_drafts)
+        assignments = {item.id: list(item.stock_codes) for item in evidence}
+        source_debug = _attach_routed_codes(source_debug, evidence)
+        default_rag_trace_store.start(trace_id, stock_code="watchlist", trading_date=target_date.isoformat())
+        default_rag_trace_store.record(
+            trace_id,
+            "collect_watchlist_sources",
+            "completed",
+            input_summary={"stock_count": len(stocks), "tool_count": len(self._tools)},
+            output_summary={
+                "global_evidence_count": len(global_evidence),
+                "routing_candidate_count": len(routing_candidates),
+                "agent_used": route_with_llm,
+                "evidence_count": len(evidence),
+                "assignment_count": len(assignments),
+            },
+        )
+        return PremarketBatchRunResult(
+            trace_id=trace_id,
+            trading_date=target_date,
+            window=window,
+            evidence=evidence,
+            source_debug=source_debug,
+            assignments=assignments,
+            warnings=warnings,
         )
 
     def list_evidence(self) -> list[Evidence]:
@@ -312,6 +532,7 @@ class LangGraphPremarketWorkflow:
                 query,
                 trace_id,
                 stock_code=stock_context.code,
+                restrict_stock_code=False,
                 published_after=state["window"].window_start,
                 published_before=state["window"].window_end,
             )
@@ -410,6 +631,83 @@ async def _passthrough(state: PremarketGraphState) -> PremarketGraphState:
     return state
 
 
+def _aggregate_source_debug(tool, results, drafts: Sequence[EvidenceDraft]) -> SourceDebugRecord:
+    metas = [result.meta for result in results if result.meta is not None]
+    errors = [result.error for result in results if result.error is not None]
+    raw_counts = [meta.raw_count for meta in metas if meta.raw_count is not None]
+    matched_counts = [meta.matched_count for meta in metas if meta.matched_count is not None]
+    filtered_counts = [meta.filtered_count for meta in metas if meta.filtered_count is not None]
+    status = "failed" if results and all(not result.ok for result in results) else "completed" if drafts else "empty"
+    request_count = sum(meta.request_count if meta.request_count is not None else 1 for meta in metas)
+    complete = all(meta.complete is not False for meta in metas)
+    stop_reasons = list(dict.fromkeys(meta.stop_reason for meta in metas if meta.stop_reason))
+    return SourceDebugRecord(
+        tool_name=tool.name,
+        source=results[0].source if results else tool.name,
+        description=tool.description,
+        status=status,
+        returned_count=len(drafts),
+        raw_count=sum(raw_counts) if raw_counts else None,
+        matched_count=sum(matched_counts) if matched_counts else None,
+        filtered_count=sum(filtered_counts) if filtered_counts else None,
+        filter_strategy=metas[0].filter_strategy if len(metas) == 1 else "iterate every watchlist stock and aggregate all pages",
+        items=[
+            SourceDebugItem(
+                title=item.title,
+                source_type=item.source_type.value,
+                url=item.url,
+                published_at=item.published_at,
+                stock_codes=item.stock_codes,
+                text_preview=item.text[:320],
+                relevance_score=item.relevance_score,
+                credibility_score=item.credibility_score,
+            )
+            for item in drafts
+        ],
+        meta={"request_count": request_count, "complete": complete, "stop_reasons": stop_reasons},
+        error_code=errors[0].code if errors else None,
+        error_message="; ".join(error.message for error in errors) if errors else None,
+    )
+
+
+def _attach_routed_codes(
+    records: Sequence[SourceDebugRecord],
+    evidence: Sequence[Evidence],
+) -> list[SourceDebugRecord]:
+    codes_by_identity = {(item.url or "", item.title): item.stock_codes for item in evidence}
+    return [
+        record.model_copy(
+            update={
+                "items": [
+                    item.model_copy(update={"stock_codes": codes_by_identity.get((item.url or "", item.title), item.stock_codes)})
+                    for item in record.items
+                ]
+            }
+        )
+        for record in records
+    ]
+
+
+def _select_routing_candidates(
+    stocks: Sequence[StockContext],
+    evidence: Sequence[Evidence],
+) -> list[Evidence]:
+    candidates = []
+    for item in evidence:
+        row = item.raw_meta or {"title": item.title, "summary": item.text, "topics": item.boards}
+        if any(row_matches_context(row, stock) for stock in stocks):
+            candidates.append(item)
+    return candidates
+
+
+def _llm_failure_message(exc: Exception) -> str:
+    status_code = getattr(exc, "status_code", None)
+    message = str(exc)
+    if status_code == 402 or "Insufficient Balance" in message:
+        return "DeepSeek 余额不足：全量新闻已采集，但 Agent 关联和盘前简报未生成。请充值或更换 DEEPSEEK_API_KEY。"
+    return f"LLM 新闻关联失败：{type(exc).__name__}: {exc}"
+
+
 def _source_debug_input(ctx: ToolRunContext) -> dict[str, str]:
     return {
         "stock_code": ctx.stock_context.code if ctx.stock_context else "",
@@ -485,6 +783,61 @@ class OpenAIPremarketLLM:
         if isinstance(output, PremarketLLMOutput):
             return output
         return PremarketLLMOutput.model_validate(output)
+
+    def route_evidence(
+        self,
+        stocks: Sequence[StockContext],
+        evidence: Sequence[Evidence],
+        window: PremarketWindow,
+    ) -> EvidenceRoutingOutput:
+        routes = []
+        for offset in range(0, len(evidence), 60):
+            batch = evidence[offset : offset + 60]
+            routes.extend(self._route_evidence_batch(stocks, batch, window).routes)
+        return EvidenceRoutingOutput(routes=routes)
+
+    def _route_evidence_batch(
+        self,
+        stocks: Sequence[StockContext],
+        evidence: Sequence[Evidence],
+        window: PremarketWindow,
+    ) -> EvidenceRoutingOutput:
+        if not evidence or not stocks:
+            return EvidenceRoutingOutput()
+        messages = [
+            (
+                "system",
+                "??A??????? Agent????????????????????????"
+                "?????????????????????????????????"
+                "???????????????????????????????",
+            ),
+            (
+                "user",
+                json.dumps(
+                    {
+                        "window": window.model_dump(mode="json"),
+                        "stocks": [stock.model_dump(mode="json") for stock in stocks],
+                        "evidence": [_evidence_for_prompt(item) for item in evidence],
+                        "output_schema": EvidenceRoutingOutput.model_json_schema(),
+                        "output_rules": [
+                            "Return exactly one valid JSON object with a routes array.",
+                            "Only include evidence that has at least one clearly related watchlist stock.",
+                            "stock_codes must only contain codes present in stocks.",
+                            "Direct company/code mentions are high confidence; sector-only links require a concrete business-chain reason.",
+                            "Do not infer price direction or investment value.",
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+            ),
+        ]
+        if self._json_mode:
+            return EvidenceRoutingOutput.model_validate(_parse_json_llm_output(self._chat.invoke(messages)))
+        structured = self._chat.with_structured_output(EvidenceRoutingOutput)
+        output = structured.invoke(messages)
+        if isinstance(output, EvidenceRoutingOutput):
+            return output
+        return EvidenceRoutingOutput.model_validate(output)
 
 
 def _parse_json_llm_output(message: object) -> dict:

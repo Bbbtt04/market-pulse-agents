@@ -22,6 +22,7 @@ from market_pulse_agents.workflows.langgraph_premarket import (
 from market_pulse_agents.config.settings import Settings
 from market_pulse_agents.workflows.llm_provider import (
     LLMProviderConfigurationError,
+    create_chat_llm,
     create_premarket_llm,
 )
 from market_pulse_agents.workflows.premarket_workflow import _create_default_llm
@@ -71,6 +72,8 @@ class FakeRAGService:
         )
 
     def search(self, query, trace_id, stock_code=None, **kwargs):
+        self.search_stock_code = stock_code
+        self.search_kwargs = kwargs
         return RAGSearchResponse(
             query=query,
             stock_code=stock_code,
@@ -143,6 +146,29 @@ def test_llm_provider_uses_deepseek_openai_compatible_defaults(monkeypatch):
     }
 
 
+def test_chat_llm_disables_deepseek_json_response_mode(monkeypatch):
+    captured = {}
+
+    class FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def with_structured_output(self, schema):
+            return object()
+
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", FakeChatOpenAI)
+
+    llm = create_chat_llm(Settings(llm_provider="deepseek", deepseek_api_key="test-key"))
+
+    assert isinstance(llm, OpenAIPremarketLLM)
+    assert captured == {
+        "api_key": "test-key",
+        "model": "deepseek-chat",
+        "temperature": 0,
+        "base_url": "https://api.deepseek.com",
+    }
+
+
 def test_llm_provider_requires_api_key_for_deepseek():
     with pytest.raises(LLMProviderConfigurationError, match="DEEPSEEK_API_KEY"):
         create_premarket_llm(Settings(llm_provider="deepseek"))
@@ -196,6 +222,8 @@ def test_langgraph_persists_and_retrieves_rag_context_with_trace():
     )
 
     assert rag.ingested >= 3
+    assert rag.search_stock_code == "603629"
+    assert rag.search_kwargs["restrict_stock_code"] is False
     assert result.rag_trace_id
     assert result.brief is not None
     assert any(item.id == "rag_chunk-1" for item in result.evidence)

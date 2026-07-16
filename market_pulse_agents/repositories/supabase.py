@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from enum import Enum
+import time
 from typing import Any, Callable
 
 import requests
@@ -19,6 +21,11 @@ from market_pulse_agents.schemas.user_portal import (
 Transport = Callable[..., Any]
 
 
+# These RPCs only query the RAG index.  Retrying them cannot create duplicate
+# records, unlike a general POST or write-oriented RPC.
+_RETRYABLE_READ_RPCS = frozenset({"match_rag_chunks", "match_rag_chunks_lexical"})
+
+
 class SupabaseRestError(RuntimeError):
     def __init__(self, status_code: int, message: str) -> None:
         super().__init__(message)
@@ -33,6 +40,8 @@ class SupabaseRestClient:
     user_token: str
     transport: Transport = requests.request
     timeout_seconds: float = 30.0
+    max_read_retries: int = 3
+    retry_backoff_seconds: float = 0.4
 
     def select(self, table: str, params: dict[str, Any] | None = None) -> Any:
         return self.request("GET", table, params=params)
@@ -47,7 +56,12 @@ class SupabaseRestClient:
         return self.request("DELETE", table, params=params)
 
     def rpc(self, function_name: str, payload: dict[str, Any] | None = None) -> Any:
-        return self.request("POST", f"rpc/{function_name}", json=payload or {})
+        return self.request(
+            "POST",
+            f"rpc/{function_name}",
+            json=payload or {},
+            retryable=function_name in _RETRYABLE_READ_RPCS,
+        )
 
     def request(
         self,
@@ -57,6 +71,7 @@ class SupabaseRestClient:
         params: dict[str, Any] | None = None,
         json: Any | None = None,
         prefer: str | None = None,
+        retryable: bool = False,
     ) -> Any:
         headers = {
             "apikey": self.anon_key,
@@ -67,14 +82,32 @@ class SupabaseRestClient:
         if prefer:
             headers["Prefer"] = prefer
 
-        response = self.transport(
-            method,
-            self._table_url(table),
-            headers=headers,
-            params=params,
-            json=json,
-            timeout=self.timeout_seconds,
-        )
+        attempts = self.max_read_retries + 1 if method.upper() == "GET" or retryable else 1
+        response = None
+        for attempt in range(attempts):
+            try:
+                response = self.transport(
+                    method,
+                    self._table_url(table),
+                    headers=headers,
+                    params=params,
+                    json=_json_ready(json),
+                    timeout=self.timeout_seconds,
+                )
+            except (requests.exceptions.SSLError, requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+                if attempt + 1 < attempts:
+                    time.sleep(self.retry_backoff_seconds * (2**attempt))
+                    continue
+                raise SupabaseRestError(
+                    status_code=503,
+                    message=f"Supabase {method.upper()} request failed after {attempt + 1} attempt(s): {type(exc).__name__}: {exc}",
+                ) from exc
+            if response.status_code in {502, 503, 504} and attempt + 1 < attempts:
+                time.sleep(self.retry_backoff_seconds * (2**attempt))
+                continue
+            break
+        if response is None:
+            raise SupabaseRestError(status_code=503, message="Supabase request did not return a response")
         if not 200 <= response.status_code < 300:
             message = _format_supabase_error(response)
             raise SupabaseRestError(status_code=response.status_code, message=message)
@@ -218,14 +251,18 @@ def _first(rows: Any) -> dict[str, Any]:
     return rows[0]
 
 
-def _json_ready(payload: dict[str, Any]) -> dict[str, Any]:
-    ready: dict[str, Any] = {}
-    for key, value in payload.items():
-        if hasattr(value, "isoformat"):
-            ready[key] = value.isoformat()
-        else:
-            ready[key] = value
-    return ready
+def _json_ready(value: Any) -> Any:
+    if hasattr(value, "model_dump"):
+        return _json_ready(value.model_dump(mode="json"))
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return _json_ready(value.value)
+    if isinstance(value, dict):
+        return {key: _json_ready(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_ready(item) for item in value]
+    return value
 
 
 def _is_watchlist_duplicate_error(error: SupabaseRestError) -> bool:
@@ -243,12 +280,27 @@ def _format_supabase_error(response: Any) -> str:
         body = response.json()
     except ValueError:
         return fallback
-    if body.get("code") == "PGRST205":
-        migration = (
-            "supabase/migrations/202607120001_rag_knowledge_base.sql"
-            if "rag_" in str(body.get("message", ""))
-            else "supabase/migrations/202607050001_premarket_user_portal.sql"
+    message = str(body.get("message", ""))
+    if body.get("code") == "PGRST202" and "match_rag_chunks_lexical" in message:
+        return (
+            "Supabase 混合检索结构尚未升级。请在 Supabase SQL Editor 执行 "
+            "supabase/migrations/202607120002_qwen3_hybrid_rag.sql。"
         )
+    if body.get("code") in {"PGRST204", "42703"} and any(
+        column in message
+        for column in ("curated_event_count", "duplicates_removed", "routine_events_skipped")
+    ):
+        return (
+            "Supabase 事件整理指标尚未升级。请在 Supabase SQL Editor 执行 "
+            "supabase/migrations/202607130001_event_curation_metrics.sql。"
+        )
+    if body.get("code") == "PGRST205":
+        if "premarket_collection_" in message:
+            migration = "supabase/migrations/202607120003_reviewed_collection_batches.sql"
+        elif "rag_" in message:
+            migration = "supabase/migrations/202607120001_rag_knowledge_base.sql"
+        else:
+            migration = "supabase/migrations/202607050001_premarket_user_portal.sql"
         return (
             "Supabase 表结构还没有初始化。请先在 Supabase SQL Editor 执行 "
             f"{migration}。"

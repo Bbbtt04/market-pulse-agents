@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2200 1530" role="img" aria-labelledby="title desc">
+  <title id="title">Market Pulse 三层 Agent 架构：Durable Workflow 与 OpenTelemetry</title>
+  <desc id="desc">新闻、财报、决策支持和复盘 Agent 通过 OpenViking 上下文层调用能力层；Temporal 在规模阶段提供持久工作流，OpenTelemetry 横切记录全链路追踪。</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern>
+    <marker id="arrow-slate" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker>
+    <marker id="arrow-cyan" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#22d3ee"/></marker>
+    <marker id="arrow-violet" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#a78bfa"/></marker>
+    <marker id="arrow-emerald" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#34d399"/></marker>
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap');
+      text { font-family: 'JetBrains Mono', 'Noto Sans SC', 'PingFang SC', sans-serif; }
+      .title { fill: #f8fafc; font-size: 28px; font-weight: 700; }
+      .subtitle { fill: #94a3b8; font-size: 13px; }
+      .layer { font-size: 15px; font-weight: 700; letter-spacing: 1px; }
+      .name { fill: #f8fafc; font-size: 16px; font-weight: 700; }
+      .desc { fill: #cbd5e1; font-size: 12px; }
+      .tiny { fill: #94a3b8; font-size: 10px; }
+      .label { fill: #cbd5e1; font-size: 11px; font-weight: 500; }
+      .outline { fill: #0f172a; stroke-width: 1.6; rx: 10; }
+    </style>
+  </defs>
+  <rect width="2200" height="1530" fill="#0f172a"/>
+  <rect width="2200" height="1530" fill="url(#grid)"/>
+
+  <!-- Layer regions -->
+  <rect x="40" y="120" width="2120" height="230" rx="16" fill="rgba(8,51,68,0.15)" stroke="#22d3ee" stroke-width="1.2" stroke-dasharray="9 5"/>
+  <rect x="40" y="400" width="2120" height="260" rx="16" fill="rgba(76,29,149,0.13)" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="9 5"/>
+  <rect x="40" y="710" width="2120" height="375" rx="16" fill="rgba(120,53,15,0.12)" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="9 5"/>
+  <rect x="40" y="1135" width="2120" height="310" rx="16" fill="rgba(136,19,55,0.12)" stroke="#fb7185" stroke-width="1.2" stroke-dasharray="9 5"/>
+
+  <!-- Connections below nodes -->
+  <path d="M285 300 L285 790 L592 790" fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow-slate)"/>
+  <path d="M775 300 L775 790 L937 790" fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow-slate)"/>
+  <path d="M592 910 L592 650 L525 650" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)"/>
+  <path d="M937 910 L937 650 L700 650" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)"/>
+  <path d="M1972 910 L1972 630 L1290 630" fill="none" stroke="#a78bfa" stroke-width="2" marker-end="url(#arrow-violet)"/>
+  <path d="M780 555 L930 555" fill="none" stroke="#22d3ee" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+  <path d="M1500 555 L1290 555" fill="none" stroke="#22d3ee" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+  <path d="M1110 480 L1265 300" fill="none" stroke="#a78bfa" stroke-width="2" marker-end="url(#arrow-violet)"/>
+  <path d="M1440 250 L1580 250" fill="none" stroke="#fb7185" stroke-width="2" marker-end="url(#arrow-slate)"/>
+  <path d="M1755 300 L1715 500" fill="none" stroke="#60a5fa" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrow-cyan)"/>
+  <path d="M1265 300 L1265 790 L1627 790" fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow-slate)"/>
+  <path d="M1265 300 L1265 835 L1972 835" fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow-slate)"/>
+  <path d="M1755 300 L1755 1015 L1120 1015" fill="none" stroke="#34d399" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrow-emerald)"/>
+  <path d="M247 910 L247 1155" fill="none" stroke="#60a5fa" stroke-width="1.6" stroke-dasharray="5 6"/>
+  <path d="M1110 630 L1110 1155" fill="none" stroke="#60a5fa" stroke-width="1.6" stroke-dasharray="5 6"/>
+  <path d="M1755 300 L1755 1155" fill="none" stroke="#60a5fa" stroke-width="1.6" stroke-dasharray="5 6"/>
+  <path d="M1100 1210 L435 1330" fill="none" stroke="#60a5fa" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+  <path d="M520 1367 L580 1367" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+  <path d="M520 1367 L960 1367" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+  <path d="M520 1367 L1340 1367" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+  <path d="M890 1405 L1720 1405" fill="none" stroke="#fb7185" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+  <path d="M1270 1405 L1720 1405" fill="none" stroke="#fb7185" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+  <path d="M1650 1405 L1720 1405" fill="none" stroke="#fb7185" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <!-- Heading -->
+  <text x="70" y="58" class="title">Market Pulse · 三层 Agent 架构</text>
+  <text x="70" y="85" class="subtitle">Agent 负责目标与判断；OpenViking 管理上下文；能力层执行；监控层统一 OTel 信号、评测与告警</text>
+  <text x="70" y="150" class="layer" fill="#22d3ee">01 / AGENT 层</text>
+  <text x="70" y="430" class="layer" fill="#a78bfa">02 / 上下文层（OpenViking）</text>
+  <text x="70" y="740" class="layer" fill="#fbbf24">03 / 能力层（Workflow + Tools）</text>
+  <text x="70" y="1165" class="layer" fill="#fb7185">04 / 监控与运维层</text>
+
+  <!-- Agents -->
+  <g><rect x="110" y="200" width="350" height="100" class="outline"/><rect x="110" y="200" width="350" height="100" rx="10" fill="rgba(8,51,68,0.42)" stroke="#22d3ee" stroke-width="1.6"/><text x="285" y="235" class="name" text-anchor="middle">新闻采集 Agent</text><text x="285" y="260" class="desc" text-anchor="middle">指定优质来源 · 时效判断 · 主题路由</text><text x="285" y="280" class="tiny" text-anchor="middle">输出：标准化 Evidence</text></g>
+  <g><rect x="600" y="200" width="350" height="100" class="outline"/><rect x="600" y="200" width="350" height="100" rx="10" fill="rgba(8,51,68,0.42)" stroke="#22d3ee" stroke-width="1.6"/><text x="775" y="235" class="name" text-anchor="middle">财报采集 / 解析 Agent</text><text x="775" y="260" class="desc" text-anchor="middle">报告定位 · 口径校验 · 指标抽取</text><text x="775" y="280" class="tiny" text-anchor="middle">输出：可复核财务事实</text></g>
+  <g><rect x="1090" y="200" width="350" height="100" class="outline"/><rect x="1090" y="200" width="350" height="100" rx="10" fill="rgba(76,29,149,0.42)" stroke="#a78bfa" stroke-width="1.6"/><text x="1265" y="235" class="name" text-anchor="middle">决策支持 Agent</text><text x="1265" y="260" class="desc" text-anchor="middle">证据 + 行情 + 仓位 + 风险约束</text><text x="1265" y="280" class="tiny" text-anchor="middle">输出：条件化决策卡，不自动下单</text></g>
+  <g><rect x="1580" y="200" width="350" height="100" class="outline"/><rect x="1580" y="200" width="350" height="100" rx="10" fill="rgba(136,19,55,0.42)" stroke="#fb7185" stroke-width="1.6"/><text x="1755" y="235" class="name" text-anchor="middle">复盘 Agent</text><text x="1755" y="260" class="desc" text-anchor="middle">验证证据、时点、风险与置信度</text><text x="1755" y="280" class="tiny" text-anchor="middle">输出：私有经验 / 审核后 Playbook</text></g>
+
+  <!-- Context -->
+  <g><rect x="350" y="500" width="430" height="110" class="outline"/><rect x="350" y="500" width="430" height="110" rx="10" fill="rgba(6,78,59,0.40)" stroke="#34d399" stroke-width="1.6"/><text x="565" y="535" class="name" text-anchor="middle">Shared Resource</text><text x="565" y="560" class="desc" text-anchor="middle">公告、新闻、研报、财报等公开可溯源事实</text><text x="565" y="583" class="tiny" text-anchor="middle">版本 · 来源 · TTL · 质量等级</text></g>
+  <g><rect x="930" y="480" width="360" height="150" class="outline"/><rect x="930" y="480" width="360" height="150" rx="10" fill="rgba(76,29,149,0.42)" stroke="#a78bfa" stroke-width="1.8"/><text x="1110" y="523" class="name" text-anchor="middle">OpenViking Context Router</text><text x="1110" y="550" class="desc" text-anchor="middle">TypedQuery → Resource / Memory / Skill</text><text x="1110" y="575" class="tiny" text-anchor="middle">只定位候选；正文由精确 RAG 取回</text><text x="1110" y="598" class="tiny" text-anchor="middle">记录命中、拒绝原因与 Token 预算</text></g>
+  <g><rect x="1500" y="500" width="430" height="110" class="outline"/><rect x="1500" y="500" width="430" height="110" rx="10" fill="rgba(8,51,68,0.42)" stroke="#60a5fa" stroke-width="1.6"/><text x="1715" y="535" class="name" text-anchor="middle">Private Memory（RLS）</text><text x="1715" y="560" class="desc" text-anchor="middle">持仓、成本、风险偏好、历史决策与复盘</text><text x="1715" y="583" class="tiny" text-anchor="middle">仅用户本人和授权服务可访问</text></g>
+
+  <!-- Capability -->
+  <g><rect x="100" y="780" width="295" height="130" class="outline"/><rect x="100" y="780" width="295" height="130" rx="10" fill="rgba(120,53,15,0.34)" stroke="#fbbf24" stroke-width="1.7"/><text x="247" y="815" class="name" text-anchor="middle">Workflow Orchestrator</text><text x="247" y="840" class="desc" text-anchor="middle">当前：Scheduler + LangGraph</text><text x="247" y="864" class="desc" text-anchor="middle">规模后：Temporal Durable Workflow</text><text x="247" y="886" class="tiny" text-anchor="middle">定时采集 · 重试 · 断点恢复</text></g>
+  <g><rect x="455" y="780" width="275" height="130" class="outline"/><rect x="455" y="780" width="275" height="130" rx="10" fill="rgba(6,78,59,0.40)" stroke="#34d399" stroke-width="1.5"/><text x="592" y="825" class="name" text-anchor="middle">优质内容爬取</text><text x="592" y="850" class="desc" text-anchor="middle">公告 · 新闻 · 研报源</text><text x="592" y="874" class="tiny" text-anchor="middle">白名单 · 限流 · 来源评分</text></g>
+  <g><rect x="800" y="780" width="275" height="130" class="outline"/><rect x="800" y="780" width="275" height="130" rx="10" fill="rgba(6,78,59,0.40)" stroke="#34d399" stroke-width="1.5"/><text x="937" y="825" class="name" text-anchor="middle">PDF / 表格解析</text><text x="937" y="850" class="desc" text-anchor="middle">全文抽取 · 表格定位 · OCR</text><text x="937" y="874" class="tiny" text-anchor="middle">口径校验 · 同比 / 环比</text></g>
+  <g><rect x="1145" y="780" width="275" height="130" class="outline"/><rect x="1145" y="780" width="275" height="130" rx="10" fill="rgba(8,51,68,0.42)" stroke="#22d3ee" stroke-width="1.5"/><text x="1282" y="825" class="name" text-anchor="middle">联网搜索</text><text x="1282" y="850" class="desc" text-anchor="middle">RAG 不足时按策略回退</text><text x="1282" y="874" class="tiny" text-anchor="middle">先临时 Evidence，后审核</text></g>
+  <g><rect x="1490" y="780" width="275" height="130" class="outline"/><rect x="1490" y="780" width="275" height="130" rx="10" fill="rgba(8,51,68,0.42)" stroke="#60a5fa" stroke-width="1.5"/><text x="1627" y="825" class="name" text-anchor="middle">实时市场数据</text><text x="1627" y="850" class="desc" text-anchor="middle">行情 · 估值 · 交易日历</text><text x="1627" y="874" class="tiny" text-anchor="middle">数据截至时间强制标注</text></g>
+  <g><rect x="1835" y="780" width="275" height="130" class="outline"/><rect x="1835" y="780" width="275" height="130" rx="10" fill="rgba(76,29,149,0.42)" stroke="#a78bfa" stroke-width="1.5"/><text x="1972" y="825" class="name" text-anchor="middle">Supabase 精确 RAG</text><text x="1972" y="850" class="desc" text-anchor="middle">过滤 · 混合召回 · Rerank</text><text x="1972" y="874" class="tiny" text-anchor="middle">权限 · 审计 · Token 控制</text></g>
+  <rect x="285" y="985" width="1630" height="52" rx="8" fill="#0f172a"/><rect x="285" y="985" width="1630" height="52" rx="8" fill="rgba(251,146,60,0.20)" stroke="#fb923c" stroke-width="1.4"/><text x="1100" y="1017" class="label" text-anchor="middle">Evidence Governance Bus：来源评级 · 去重 · 时效 TTL · 权限隔离 · 审核晋升 · 全链路 Trace</text>
+
+  <!-- Cross-cutting OTel plane -->
+  <g><rect x="300" y="1155" width="1615" height="55" rx="9" fill="#0f172a"/><rect x="300" y="1155" width="1615" height="55" rx="9" fill="rgba(8,51,68,0.38)" stroke="#60a5fa" stroke-width="1.6"/><text x="430" y="1188" class="name" text-anchor="middle">OpenTelemetry</text><text x="1090" y="1179" class="label" text-anchor="middle">统一 Trace Context / Span：API → 采集 → RAG → LLM → 审核 / 复盘</text><text x="1090" y="1201" class="tiny" text-anchor="middle">统一关联 logs、metrics、成本与延迟；脱敏后导出，不上传完整持仓、原始 Prompt 或正文</text></g>
+
+  <!-- Monitoring / operations layer -->
+  <g><rect x="200" y="1330" width="320" height="75" class="outline"/><rect x="200" y="1330" width="320" height="75" rx="10" fill="rgba(8,51,68,0.42)" stroke="#60a5fa" stroke-width="1.6"/><text x="360" y="1358" class="name" text-anchor="middle">OTel Collector / Backend</text><text x="360" y="1382" class="tiny" text-anchor="middle">Trace · Metrics · Logs 聚合</text></g>
+  <g><rect x="580" y="1330" width="310" height="75" class="outline"/><rect x="580" y="1330" width="310" height="75" rx="10" fill="rgba(120,53,15,0.30)" stroke="#fbbf24" stroke-width="1.5"/><text x="735" y="1358" class="name" text-anchor="middle">服务 / Workflow 健康度</text><text x="735" y="1382" class="tiny" text-anchor="middle">成功率 · 积压 · 重试 · P95</text></g>
+  <g><rect x="960" y="1330" width="310" height="75" class="outline"/><rect x="960" y="1330" width="310" height="75" rx="10" fill="rgba(6,78,59,0.40)" stroke="#34d399" stroke-width="1.5"/><text x="1115" y="1358" class="name" text-anchor="middle">数据 / RAG 质量</text><text x="1115" y="1382" class="tiny" text-anchor="middle">覆盖率 · TTL · Recall · Grounding</text></g>
+  <g><rect x="1340" y="1330" width="310" height="75" class="outline"/><rect x="1340" y="1330" width="310" height="75" rx="10" fill="rgba(76,29,149,0.42)" stroke="#a78bfa" stroke-width="1.5"/><text x="1495" y="1358" class="name" text-anchor="middle">Agent / 模型质量</text><text x="1495" y="1382" class="tiny" text-anchor="middle">引用准确 · 拒绝正确 · 成本 / Token</text></g>
+  <g><rect x="1720" y="1330" width="320" height="75" class="outline"/><rect x="1720" y="1330" width="320" height="75" rx="10" fill="rgba(136,19,55,0.42)" stroke="#fb7185" stroke-width="1.6"/><text x="1880" y="1358" class="name" text-anchor="middle">Dashboard / SLO / Alert</text><text x="1880" y="1382" class="tiny" text-anchor="middle">告警路由 · 自动降级 · 运营看板</text></g>
+
+  <!-- Labels -->
+  <text x="345" y="760" class="tiny">调度</text><text x="816" y="760" class="tiny">调度</text><text x="630" y="680" class="tiny">合格证据入库</text><text x="840" y="545" class="tiny">目录候选</text><text x="1360" y="542" class="tiny">私有上下文</text><text x="1170" y="405" class="tiny">精确上下文</text><text x="1475" y="235" class="tiny">决策卡</text><text x="1780" y="430" class="tiny">复盘写回</text>
+  <text x="265" y="1130" class="tiny">spans</text><text x="1128" y="1130" class="tiny">spans</text><text x="1772" y="1130" class="tiny">spans</text>
+
+  <!-- Legend -->
+  <g transform="translate(70,1490)"><line x1="0" y1="0" x2="42" y2="0" stroke="#64748b" stroke-width="2" marker-end="url(#arrow-slate)"/><text x="52" y="4" class="tiny">调用 / 数据流</text><line x1="180" y1="0" x2="222" y2="0" stroke="#64748b" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow-slate)"/><text x="232" y="4" class="tiny">受控能力调用</text><line x1="405" y1="0" x2="447" y2="0" stroke="#34d399" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrow-emerald)"/><text x="457" y="4" class="tiny">审核后知识沉淀</text></g>
+</svg>

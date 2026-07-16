@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from market_pulse_agents.schemas.evidence import EvidenceDraft, SourceType
-from market_pulse_agents.tools.base import ToolError, ToolMeta, ToolResult, ToolRunContext
+from market_pulse_agents.tools.base import ToolError, ToolMeta, ToolResult, ToolRunContext, WindowedRows
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 _CNINFO_ORGID_MAP: dict[str, str] = {}
@@ -22,11 +22,48 @@ class CninfoAnnouncementTool:
     name = "cninfo_announcements"
     description = "Cninfo official announcement search."
 
+    async def run_all(self, ctx: ToolRunContext) -> ToolResult[list[EvidenceDraft]]:
+        try:
+            collection = await asyncio.to_thread(
+                collect_cninfo_announcements,
+                "",
+                ctx.window_start,
+                ctx.window_end,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ToolResult(
+                ok=False,
+                source=self.name,
+                error=ToolError(code="source_error", message=str(exc), retryable=True),
+                meta=ToolMeta(fetched_at=ctx.window_end, degraded=True),
+            )
+        drafts = [announcement_row_to_evidence(row, ctx) for row in collection.rows]
+        return ToolResult(
+            ok=True,
+            source=self.name,
+            data=drafts,
+            meta=ToolMeta(
+                fetched_at=ctx.window_end,
+                raw_count=collection.raw_count,
+                matched_count=len(drafts),
+                filtered_count=collection.raw_count - len(collection.rows),
+                filter_strategy="paginate all market-wide Cninfo announcements in the premarket date range",
+                request_count=collection.request_count,
+                complete=collection.complete,
+                stop_reason=collection.stop_reason,
+            ),
+        )
+
     async def run(self, input: dict, ctx: ToolRunContext) -> ToolResult[list[EvidenceDraft]]:
         code = input.get("stock_code", "")
         try:
-            rows = await asyncio.to_thread(cninfo_announcements, code)
-            rows = await asyncio.to_thread(enrich_cninfo_rows_with_pdf_text, rows)
+            collection = await asyncio.to_thread(
+                collect_cninfo_announcements,
+                code,
+                ctx.window_start,
+                ctx.window_end,
+            )
+            rows = await asyncio.to_thread(enrich_cninfo_rows_with_pdf_text, collection.rows)
         except Exception as exc:  # noqa: BLE001
             return ToolResult(
                 ok=False,
@@ -41,26 +78,34 @@ class CninfoAnnouncementTool:
             data=drafts,
             meta=ToolMeta(
                 fetched_at=ctx.window_end,
-                raw_count=len(rows),
+                raw_count=collection.raw_count,
                 matched_count=len(drafts),
-                filtered_count=0,
-                filter_strategy="巨潮按股票代码返回公告；对相关性较高且有 PDF 的前 5 条补抓正文",
+                filtered_count=collection.raw_count - len(collection.rows),
+                filter_strategy="paginate every Cninfo page in the premarket date range; enrich selected PDFs",
+                request_count=collection.request_count,
+                complete=collection.complete,
+                stop_reason=collection.stop_reason,
             ),
         )
 
 
-def cninfo_announcements(code: str, page_size: int = 30) -> list[dict]:
+def cninfo_announcements_page(
+    code: str,
+    page_num: int = 1,
+    page_size: int = 30,
+    se_date: str = "",
+) -> tuple[list[dict], int, bool]:
     response = requests.post(
         "https://www.cninfo.com.cn/new/hisAnnouncement/query",
         data={
-            "stock": f"{code},{cninfo_orgid(code)}",
+            "stock": f"{code},{cninfo_orgid(code)}" if code else "",
             "tabName": "fulltext",
             "pageSize": str(page_size),
-            "pageNum": "1",
+            "pageNum": str(page_num),
             "column": "",
             "category": "",
             "plate": "",
-            "seDate": "",
+            "seDate": se_date,
             "searchkey": "",
             "secid": "",
             "sortName": "",
@@ -76,7 +121,57 @@ def cninfo_announcements(code: str, page_size: int = 30) -> list[dict]:
         timeout=15,
     )
     response.raise_for_status()
-    return parse_cninfo_announcements(response.json())
+    payload = response.json()
+    return (
+        parse_cninfo_announcements(payload),
+        int(payload.get("totalpages") or 0),
+        bool(payload.get("hasMore")),
+    )
+
+
+def cninfo_announcements(code: str, page_size: int = 30) -> list[dict]:
+    rows, _, _ = cninfo_announcements_page(code, page_size=page_size)
+    return rows
+
+
+def collect_cninfo_announcements(
+    code: str,
+    window_start: datetime,
+    window_end: datetime,
+    *,
+    fetch_page=None,
+    page_size: int = 30,
+    max_pages: int | None = None,
+) -> WindowedRows:
+    page_fetcher = fetch_page or cninfo_announcements_page
+    page_limit = max_pages or _env_int("CNINFO_MAX_PAGES", 200)
+    se_date = f"{window_start.date().isoformat()}~{window_end.date().isoformat()}"
+    collected = []
+    seen = set()
+    raw_count = 0
+    request_count = 0
+    complete = False
+    stop_reason = "page_limit_reached"
+    for page in range(1, page_limit + 1):
+        rows, total_pages, has_more = page_fetcher(code, page, page_size, se_date)
+        request_count += 1
+        raw_count += len(rows)
+        for row in rows:
+            identity = (row.get("url", ""), row.get("title", ""))
+            if identity not in seen:
+                seen.add(identity)
+                collected.append(row)
+        if not rows or not has_more or (total_pages and page >= total_pages):
+            complete = True
+            stop_reason = "source_exhausted"
+            break
+    return WindowedRows(
+        rows=collected,
+        raw_count=raw_count,
+        request_count=request_count,
+        complete=complete,
+        stop_reason=stop_reason,
+    )
 
 
 def parse_cninfo_announcements(payload: dict) -> list[dict]:
@@ -88,6 +183,10 @@ def parse_cninfo_announcements(payload: dict) -> list[dict]:
             "date": cninfo_ts_to_date(item.get("announcementTime")),
             "url": f"https://www.cninfo.com.cn/new/disclosure/detail?annoId={item.get('announcementId', '')}",
         }
+        sec_code = str(item.get("secCode") or "")
+        sec_name = str(item.get("secName") or "")
+        if sec_code or sec_name:
+            row["stocks"] = [{"code": sec_code, "name": sec_name}]
         adjunct_url = item.get("adjunctUrl")
         pdf_url = cninfo_pdf_url(adjunct_url)
         if adjunct_url:
@@ -224,7 +323,7 @@ def announcement_row_to_evidence(row: dict, ctx: ToolRunContext) -> EvidenceDraf
         text=text,
         url=row.get("url") or None,
         published_at=parse_cninfo_date(row.get("date")),
-        stock_codes=[stock.code] if stock else [],
+        stock_codes=[stock.code] if stock else [str(item.get("code")) for item in row.get("stocks", []) if item.get("code")],
         boards=stock.concepts[:3] if stock else [],
         query=f"{stock.code} {stock.name} 巨潮 公告" if stock else "",
         credibility_score=0.95,

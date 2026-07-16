@@ -6,6 +6,7 @@ from typing import Callable
 
 from market_pulse_agents.config.settings import Settings
 from market_pulse_agents.repositories.rag import SupabaseRAGRepository
+from market_pulse_agents.repositories.collection_batch import SupabaseCollectionBatchRepository
 from market_pulse_agents.repositories.supabase import SupabaseRestClient, SupabaseUserRepository
 from market_pulse_agents.schemas.user_portal import (
     NotificationSettings,
@@ -16,12 +17,16 @@ from market_pulse_agents.schemas.user_portal import (
     WatchlistCreate,
     WatchlistItem,
 )
+from market_pulse_agents.schemas.source_debug import SourceCollectionDebugResponse
+from market_pulse_agents.schemas.collection_batch import CollectionBatch, CollectionBatchDetail
 from market_pulse_agents.tools.market_data import SinaStockSuggestionProvider
 from market_pulse_agents.schemas.stock import BoardRef, StockContext
 from market_pulse_agents.tools.stock_context.service import DEFAULT_SEEDS, normalize_stock_code
 from market_pulse_agents.workflows.premarket_workflow import PremarketWorkflow
 from market_pulse_agents.services.embeddings import create_embedding_provider
 from market_pulse_agents.services.rag import RAGService
+from market_pulse_agents.services.rerankers import create_reranker
+from market_pulse_agents.services.collection_review import ReviewedCollectionService
 
 
 class UserPortalConfigurationError(RuntimeError):
@@ -73,10 +78,12 @@ class SupabaseUserPortalService:
         repository: SupabaseUserRepository,
         workflow: PremarketWorkflow | None,
         rag_service: RAGService | None = None,
+        collection_review: ReviewedCollectionService | None = None,
     ) -> None:
         self._repository = repository
         self._workflow = workflow
         self._rag_service = rag_service
+        self._collection_review = collection_review
 
     async def list_watchlist(self) -> list[WatchlistItem]:
         return self._repository.list_watchlist()
@@ -133,17 +140,27 @@ class SupabaseUserPortalService:
         error: str | None = None
 
         try:
-            for item in watchlist:
-                run_kwargs = {
-                    "stock_code": item.symbol,
-                    "trading_date": target_date,
-                    "stock_context": _watchlist_stock_context(item),
-                }
-                if self._rag_service is not None:
-                    run_kwargs["rag_service"] = self._rag_service
-                result = await self._workflow.run(
-                    **run_kwargs,
+            stock_contexts = [_watchlist_stock_context(item) for item in watchlist]
+            if hasattr(self._workflow, "run_batch"):
+                batch = await self._workflow.run_batch(
+                    stock_contexts,
+                    trading_date=target_date,
+                    rag_service=self._rag_service,
                 )
+                run_results = [(item, batch.results[item.symbol]) for item in watchlist]
+            else:
+                run_results = []
+                for item, stock_context in zip(watchlist, stock_contexts, strict=True):
+                    run_kwargs = {
+                        "stock_code": item.symbol,
+                        "trading_date": target_date,
+                        "stock_context": stock_context,
+                    }
+                    if self._rag_service is not None:
+                        run_kwargs["rag_service"] = self._rag_service
+                    run_results.append((item, await self._workflow.run(**run_kwargs)))
+
+            for item, result in run_results:
                 warning_count += len(result.warnings)
                 if result.status != "completed":
                     run_status = "degraded"
@@ -195,6 +212,27 @@ class SupabaseUserPortalService:
 
         return await self.get_today(target_date)
 
+    async def debug_collect_watchlist(self, payload: RunWatchlistRequest) -> SourceCollectionDebugResponse:
+        if self._workflow is None or not hasattr(self._workflow, "debug_collect_watchlist"):
+            raise UserPortalConfigurationError("Watchlist source collection workflow is not configured")
+        result = await self._workflow.debug_collect_watchlist(
+            [],
+            trading_date=payload.trading_date,
+        )
+        if self._collection_review is None:
+            raise UserPortalConfigurationError("Collection review service is not configured")
+        return self._collection_review.stage(result)
+
+    async def get_collection_batch(self, batch_id: str) -> CollectionBatchDetail:
+        if self._collection_review is None:
+            raise UserPortalConfigurationError("Collection review service is not configured")
+        return self._collection_review.get_detail(batch_id)
+
+    async def ingest_collection_batch(self, batch_id: str) -> CollectionBatch:
+        if self._collection_review is None:
+            raise UserPortalConfigurationError("Collection review service is not configured")
+        return self._collection_review.ingest(batch_id)
+
     async def update_notification_settings(self, payload: NotificationSettingsUpdate) -> NotificationSettings:
         return self._repository.update_notification_settings(payload)
 
@@ -215,10 +253,18 @@ def create_supabase_user_portal_factory(settings: Settings, workflow: PremarketW
         rag_service = RAGService(
             SupabaseRAGRepository(client),
             create_embedding_provider(settings),
+            reranker=create_reranker(settings),
             top_k=settings.rag_top_k,
+            candidate_k=settings.rag_candidate_k,
             similarity_threshold=settings.rag_similarity_threshold,
         )
-        return SupabaseUserPortalService(SupabaseUserRepository(client), workflow, rag_service)
+        collection_review = ReviewedCollectionService(SupabaseCollectionBatchRepository(client), rag_service)
+        return SupabaseUserPortalService(
+            SupabaseUserRepository(client),
+            workflow,
+            rag_service,
+            collection_review,
+        )
 
     return factory
 

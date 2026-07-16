@@ -34,15 +34,23 @@ The backend reads the key from the project root `.env`. Do not put it in fronten
 
 ## RAG knowledge base
 
-Run the migration `supabase/migrations/202607120001_rag_knowledge_base.sql` in the Supabase SQL Editor. It enables pgvector, creates knowledge bases/documents/chunks/trace tables, and exposes the `match_rag_chunks` RPC with RLS.
+Run `supabase/migrations/202607120001_rag_knowledge_base.sql` first, then `supabase/migrations/202607120002_qwen3_hybrid_rag.sql` in the Supabase SQL Editor. The second migration upgrades the derived vector index to 1024 dimensions, adds trigram lexical retrieval, and preserves all source documents for re-indexing.
 
-The default `local_hash` embedding provider is deterministic and requires no second API key, which keeps local development runnable. For a learned embedding model, set `EMBEDDING_PROVIDER=openai` plus an OpenAI-compatible `EMBEDDING_API_KEY`, `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, and matching `EMBEDDING_DIMENSIONS`. The vector dimension must match the migration's `vector(384)` column; changing models requires a new migration and re-indexing.
+Run `supabase/migrations/202607120003_reviewed_collection_batches.sql`, then `supabase/migrations/202607130001_event_curation_metrics.sql`, to enable reviewed crawler ingestion and event-curation metrics. Full-source collection writes every unique raw item into a user-scoped staging batch with status `awaiting_review`; it does not load Qwen or enter RAG until the user approves the whole batch on `#/crawler-debug`. Approval is idempotent, records ingestion counters, and can be retried after a stored failure. The same batch service can later be called by the scheduler with either manual-review or automatic-approval policy.
 
-After a logged-in user runs the watchlist workflow, the app writes collected evidence into the user's RAG knowledge base, creates chunks and vectors, retrieves matching chunks before the LLM node, and stores a `rag_trace_id` on the brief. Open `#/knowledge` from the workbench to inspect documents, run retrieval tests, and view trace steps.
+The default retrieval stack is local `Qwen/Qwen3-Embedding-0.6B` plus `Qwen/Qwen3-Reranker-0.6B`. Install it with `pip install -e .[local-rag]`. Models load lazily on the first ingestion or search, use CUDA automatically when available, and require no LLM API key. Retrieval runs dense pgvector and trigram lexical recall in parallel, combines candidates with reciprocal rank fusion, and reranks the candidate pool before returning the final matches.
+
+On approval, deterministic event curation first merges exact and near-duplicate coverage while preserving source provenance. Quote snapshots, routine title-only announcements, and clearly unrelated market-wide noise remain in the raw staging batch but are not vectorized. Compact news events normally become one vector chunk; material long announcements are split by semantic sections. The RAG knowledge base therefore stores durable, reconstructable event documents and only the chunks needed for retrieval, rather than a vector copy of every crawler row.
+
+When a logged-in user runs the watchlist workflow, each stock query searches the full market event index without a hard stock-code filter, then hybrid dense/lexical retrieval and reranking select relevant context for the LLM. The generated brief stores a `rag_trace_id`. Open `#/knowledge` from the workbench to inspect documents, run retrieval tests, and view trace steps. After changing embedding models, call `POST /api/rag/knowledge-bases/{id}/reindex` to rebuild every derived chunk from the persisted event documents.
 
 The knowledge page calls `/api/debug/rag/status` first. It reports the embedding model, vector dimension, knowledge-base count, and a readable Supabase migration error when the RAG tables are not ready.
 
-For crawler inspection, open `#/crawler-debug` from the workbench. It runs source collection for one stock without calling the LLM and shows each source's raw count, matched count, filtered count, filter strategy, returned headlines, timestamps, summaries, links, metadata, and errors. The same result is available at `POST /api/debug/source-collection`.
+For crawler inspection, open `#/crawler-debug` from the workbench. This zero-token page ignores the user watchlist and paginates every market-wide source until the premarket window start or source exhaustion: Eastmoney 7x24, Tonghuashun 7x24, and all-market Cninfo announcements. It shows page counts, completeness, stop reasons, raw counts, headlines, timestamps, summaries, links, metadata, and errors. The result is available at `POST /api/debug/source-collection/all`; the previous watchlist path remains as a compatibility alias, and the original single-stock endpoint remains available at `POST /api/debug/source-collection`.
+
+Each successfully staged collection also writes a full human-review report to `artifacts/collection-reviews/{trading-date}_{trace-id}.md`. The report contains every collected evidence item's full text, URL, timestamps, source status, warning, and raw metadata. It is a local audit artifact only and does not approve or ingest the batch into RAG.
+
+Open `#/playground` for the RAG Playground. It provides an inspectable context tree (knowledge base, document, and chunk), a terminal-style interface for real hybrid searches, and an Agent panel that renders the associated retrieval trace and final context. It uses the existing Supabase RAG data and does not introduce an OpenViking server dependency.
 
 前端开发：
 

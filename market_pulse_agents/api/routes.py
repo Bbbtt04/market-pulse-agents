@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import date
 from typing import Annotated, Callable
 from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi.responses import StreamingResponse
 
 from market_pulse_agents.config.settings import Settings
 from market_pulse_agents.repositories.supabase import SupabaseRestClient, SupabaseRestError
+from market_pulse_agents.repositories.collection_batch import CollectionBatchConflictError
 from market_pulse_agents.schemas.evidence import Evidence
 from market_pulse_agents.schemas.job import PremarketRunRequest, PremarketRunResult
-from market_pulse_agents.schemas.rag import RAGDocument, RAGKnowledgeBase, RAGSearchResponse, RAGStatus, RAGTrace
+from market_pulse_agents.schemas.chat import AgentChatRequest, AgentChatResponse
+from market_pulse_agents.schemas.rag import RAGChunk, RAGDocument, RAGIngestionSummary, RAGKnowledgeBase, RAGSearchResponse, RAGStatus, RAGTrace
+from market_pulse_agents.schemas.collection_batch import CollectionBatch, CollectionBatchDetail
 from market_pulse_agents.schemas.stock import BoardRef, StockContext
 from market_pulse_agents.schemas.source_debug import SourceCollectionDebugResponse
 from market_pulse_agents.schemas.user_portal import (
@@ -33,7 +38,9 @@ from market_pulse_agents.services.user_portal import (
 from market_pulse_agents.repositories.rag import SupabaseRAGRepository
 from market_pulse_agents.services.embeddings import create_embedding_provider
 from market_pulse_agents.services.rag import RAGService
+from market_pulse_agents.services.rerankers import create_reranker
 from market_pulse_agents.services.rag_trace import default_rag_trace_store
+from market_pulse_agents.services.chat_agent import ChatAgentService
 from market_pulse_agents.tools.stock_context.service import normalize_stock_code
 from market_pulse_agents.workflows.premarket_workflow import PremarketWorkflow
 
@@ -121,6 +128,32 @@ def create_router(
             logger.exception("Source collection debug failed")
             raise HTTPException(status_code=500, detail=f"新闻采集调试失败：{type(exc).__name__}: {exc}") from exc
 
+    @router.post("/api/debug/source-collection/all", response_model=SourceCollectionDebugResponse)
+    @router.post("/api/debug/source-collection/watchlist", response_model=SourceCollectionDebugResponse)
+    @router.post("/api/debug/crawler/watchlist-sources", response_model=SourceCollectionDebugResponse)
+    async def debug_watchlist_source_collection(
+        request: RunWatchlistRequest,
+        token: Annotated[str, Header(alias="Authorization")] = "",
+    ) -> SourceCollectionDebugResponse:
+        portal = _portal(token, user_portal_factory, settings, workflow)
+        return await _call_portal(portal.debug_collect_watchlist(request))
+
+    @router.get("/api/debug/source-collection/batches/{batch_id}", response_model=CollectionBatchDetail)
+    async def get_collection_batch(
+        batch_id: str,
+        token: Annotated[str, Header(alias="Authorization")] = "",
+    ) -> CollectionBatchDetail:
+        portal = _portal(token, user_portal_factory, settings, workflow)
+        return await _call_portal(portal.get_collection_batch(batch_id))
+
+    @router.post("/api/debug/source-collection/batches/{batch_id}/ingest", response_model=CollectionBatch)
+    async def ingest_collection_batch(
+        batch_id: str,
+        token: Annotated[str, Header(alias="Authorization")] = "",
+    ) -> CollectionBatch:
+        portal = _portal(token, user_portal_factory, settings, workflow)
+        return await _call_portal(portal.ingest_collection_batch(batch_id))
+
     @router.get("/api/rag/knowledge-bases", response_model=list[RAGKnowledgeBase])
     async def list_rag_knowledge_bases(token: Annotated[str, Header(alias="Authorization")] = "") -> list[RAGKnowledgeBase]:
         service = _rag(token, rag_service_factory, settings)
@@ -132,14 +165,19 @@ def create_router(
         try:
             service = _rag(token, rag_service_factory, settings)
             knowledge_bases = await asyncio.to_thread(service.repository.list_knowledge_bases)
+            hybrid_ready = await asyncio.to_thread(service.repository.check_hybrid_search_ready)
             embeddings = getattr(service, "embeddings", None)
             return RAGStatus(
                 embedding_provider=settings.embedding_provider,
                 embedding_model=getattr(embeddings, "model", settings.embedding_model),
                 embedding_dimensions=getattr(embeddings, "dimensions", settings.embedding_dimensions),
+                reranker_provider=settings.reranker_provider,
+                reranker_model=getattr(getattr(service, "reranker", None), "model", settings.reranker_model),
                 top_k=settings.rag_top_k,
+                candidate_k=settings.rag_candidate_k,
                 similarity_threshold=settings.rag_similarity_threshold,
                 database_available=True,
+                hybrid_search_available=hybrid_ready,
                 knowledge_base_count=len(knowledge_bases),
             )
         except (HTTPException, SupabaseRestError, ValueError) as exc:
@@ -148,9 +186,13 @@ def create_router(
                 embedding_provider=settings.embedding_provider,
                 embedding_model=settings.embedding_model,
                 embedding_dimensions=settings.embedding_dimensions,
+                reranker_provider=settings.reranker_provider,
+                reranker_model=settings.reranker_model,
                 top_k=settings.rag_top_k,
+                candidate_k=settings.rag_candidate_k,
                 similarity_threshold=settings.rag_similarity_threshold,
                 database_available=False,
+                hybrid_search_available=False,
                 error=error,
             )
 
@@ -163,6 +205,15 @@ def create_router(
     ) -> list[RAGDocument]:
         service = _rag(token, rag_service_factory, settings)
         return await _call_rag(asyncio.to_thread(service.repository.list_documents, knowledge_base_id, q, limit))
+
+    @router.get("/api/rag/documents/{document_id}/chunks", response_model=list[RAGChunk])
+    async def list_rag_document_chunks(
+        document_id: str,
+        token: Annotated[str, Header(alias="Authorization")] = "",
+        limit: Annotated[int, Query(ge=1, le=500)] = 500,
+    ) -> list[RAGChunk]:
+        service = _rag(token, rag_service_factory, settings)
+        return await _call_rag(asyncio.to_thread(service.repository.list_document_chunks, document_id, limit))
 
     @router.get("/api/rag/search", response_model=RAGSearchResponse)
     async def search_rag(
@@ -183,6 +234,82 @@ def create_router(
                 stock_code=stock_code,
                 knowledge_base_id=knowledge_base_id,
                 top_k=limit,
+            )
+        )
+
+    @router.post("/api/agent/chat", response_model=AgentChatResponse)
+    async def chat_with_agent(
+        request: AgentChatRequest,
+        token: Annotated[str, Header(alias="Authorization")] = "",
+    ) -> AgentChatResponse:
+        service = _rag(token, rag_service_factory, settings)
+        trace_id = str(uuid4())
+        default_rag_trace_store.start(trace_id, stock_code=request.stock_code)
+        agent = ChatAgentService(service, settings, default_rag_trace_store)
+        return await _call_rag(asyncio.to_thread(agent.run, request, trace_id))
+
+    @router.post("/api/agent/chat/stream")
+    async def stream_chat_with_agent(
+        request: AgentChatRequest,
+        token: Annotated[str, Header(alias="Authorization")] = "",
+    ) -> StreamingResponse:
+        """Stream high-level, evidence-based progress while the chat request runs."""
+        service = _rag(token, rag_service_factory, settings)
+        trace_id = str(uuid4())
+        default_rag_trace_store.start(trace_id, stock_code=request.stock_code)
+        agent = ChatAgentService(service, settings, default_rag_trace_store)
+
+        async def event_stream():
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
+
+            def publish(event: dict[str, object]) -> None:
+                loop.call_soon_threadsafe(queue.put_nowait, event)
+
+            async def run_agent() -> None:
+                try:
+                    result = await asyncio.to_thread(agent.run, request, trace_id, publish)
+                    publish({"type": "result", "result": result.model_dump(mode="json")})
+                except SupabaseRestError as exc:
+                    publish({"type": "error", "message": exc.message})
+                except Exception as exc:  # noqa: BLE001 - the stream must end with a user-readable error event
+                    logger.exception("Streaming agent chat failed")
+                    publish({"type": "error", "message": f"Agent 请求失败：{type(exc).__name__}: {exc}"})
+                finally:
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
+
+            task = asyncio.create_task(run_agent())
+            try:
+                while True:
+                    event = await queue.get()
+                    if event is None:
+                        break
+                    yield _sse_event(event)
+            finally:
+                if not task.done():
+                    task.cancel()
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @router.post("/api/rag/knowledge-bases/{knowledge_base_id}/reindex", response_model=RAGIngestionSummary)
+    async def reindex_rag_knowledge_base(
+        knowledge_base_id: str,
+        token: Annotated[str, Header(alias="Authorization")] = "",
+        limit: Annotated[int, Query(ge=1, le=500)] = 500,
+    ) -> RAGIngestionSummary:
+        service = _rag(token, rag_service_factory, settings)
+        trace_id = str(uuid4())
+        default_rag_trace_store.start(trace_id)
+        return await _call_rag(
+            asyncio.to_thread(
+                service.reindex_knowledge_base,
+                knowledge_base_id,
+                trace_id,
+                limit=limit,
             )
         )
 
@@ -278,7 +405,9 @@ def _rag(
         return RAGService(
             SupabaseRAGRepository(client),
             create_embedding_provider(settings),
+            reranker=create_reranker(settings),
             top_k=settings.rag_top_k,
+            candidate_k=settings.rag_candidate_k,
             similarity_threshold=settings.rag_similarity_threshold,
         )
     except (ValueError, SupabaseRestError) as exc:
@@ -288,6 +417,8 @@ def _rag(
 async def _call_portal(coro):
     try:
         return await coro
+    except CollectionBatchConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UserPortalConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except SupabaseRestError as exc:
@@ -295,6 +426,9 @@ async def _call_portal(coro):
         raise HTTPException(status_code=status_code, detail=exc.message) from exc
     except Exception as exc:  # noqa: BLE001 - expose a useful local diagnostic instead of a blank 500
         logger.exception("Unhandled user portal request error")
+        detail = str(exc)
+        if "余额不足" in detail or "Insufficient Balance" in detail:
+            raise HTTPException(status_code=402, detail=detail) from exc
         raise HTTPException(
             status_code=500,
             detail=f"盘前任务执行失败：{type(exc).__name__}: {exc}",
@@ -314,6 +448,10 @@ def _bearer_token(authorization_header: str) -> str:
     if scheme.lower() != "bearer" or not value.strip():
         raise HTTPException(status_code=401, detail="Missing bearer token")
     return value.strip()
+
+
+def _sse_event(payload: dict[str, object]) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
 
 
 def _request_stock_context(request: PremarketRunRequest) -> StockContext | None:

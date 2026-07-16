@@ -5,7 +5,7 @@ from typing import Any
 
 from market_pulse_agents.repositories.supabase import SupabaseRestClient, SupabaseRestError, _first
 from market_pulse_agents.schemas.evidence import Evidence
-from market_pulse_agents.schemas.rag import RAGChunkMatch, RAGDocument, RAGKnowledgeBase
+from market_pulse_agents.schemas.rag import RAGChunk, RAGChunkMatch, RAGDocument, RAGKnowledgeBase
 
 
 class SupabaseRAGRepository:
@@ -40,6 +40,13 @@ class SupabaseRAGRepository:
         )
         return [RAGKnowledgeBase.model_validate(row) for row in rows or []]
 
+    def check_hybrid_search_ready(self) -> bool:
+        self._client.rpc(
+            "match_rag_chunks_lexical",
+            {"query_text": "__rag_healthcheck__", "match_count": 1},
+        )
+        return True
+
     def list_documents(self, knowledge_base_id: str, query: str | None = None, limit: int = 100) -> list[RAGDocument]:
         rows = self._client.select(
             "rag_documents",
@@ -63,6 +70,18 @@ class SupabaseRAGRepository:
             or any(keyword in code.lower() for code in item.stock_codes)
         ]
 
+    def list_document_chunks(self, document_id: str, limit: int = 500) -> list[RAGChunk]:
+        rows = self._client.select(
+            "rag_chunks",
+            params={
+                "select": "*",
+                "document_id": f"eq.{document_id}",
+                "order": "chunk_index.asc",
+                "limit": str(min(limit, 500)),
+            },
+        )
+        return [RAGChunk.model_validate(row) for row in rows or []]
+
     def upsert_document(self, knowledge_base_id: str, evidence: Evidence) -> tuple[RAGDocument, bool]:
         rows = self._client.select(
             "rag_documents",
@@ -74,7 +93,17 @@ class SupabaseRAGRepository:
             },
         )
         if rows:
-            return RAGDocument.model_validate(rows[0]), False
+            document = RAGDocument.model_validate(rows[0])
+            if document.status not in {"pending", "failed"}:
+                return document, False
+            self._client.delete("rag_chunks", params={"document_id": f"eq.{document.id}"})
+            self._client.patch(
+                "rag_documents",
+                params={"id": f"eq.{document.id}"},
+                payload={"status": "processing"},
+                prefer="return=minimal",
+            )
+            return document.model_copy(update={"status": "processing"}), True
         payload = {
             "knowledge_base_id": knowledge_base_id,
             "source": evidence.source,
@@ -126,6 +155,44 @@ class SupabaseRAGRepository:
         )
         return len(payload)
 
+    def replace_document_chunks(
+        self,
+        knowledge_base_id: str,
+        document: RAGDocument,
+        chunks: list[dict[str, Any]],
+        embeddings: list[list[float]],
+    ) -> int:
+        self._client.delete("rag_chunks", params={"document_id": f"eq.{document.id}"})
+        self._client.patch(
+            "rag_documents",
+            params={"id": f"eq.{document.id}"},
+            payload={"status": "processing", "chunk_count": 0},
+            prefer="return=minimal",
+        )
+        return self.add_chunks(knowledge_base_id, document, chunks, embeddings)
+
+    def set_knowledge_base_stats(
+        self,
+        knowledge_base_id: str,
+        *,
+        document_count: int,
+        chunk_count: int,
+        model: str,
+        dimensions: int,
+    ) -> None:
+        self._client.patch(
+            "rag_knowledge_bases",
+            params={"id": f"eq.{knowledge_base_id}"},
+            payload={
+                "embedding_model": model,
+                "embedding_dimensions": dimensions,
+                "document_count": document_count,
+                "chunk_count": chunk_count,
+                "last_ingested_at": datetime.now().astimezone().isoformat(),
+            },
+            prefer="return=minimal",
+        )
+
     def update_knowledge_base_stats(self, knowledge_base_id: str, *, document_delta: int, chunk_delta: int) -> None:
         rows = self._client.select(
             "rag_knowledge_bases",
@@ -164,6 +231,29 @@ class SupabaseRAGRepository:
             {
                 "query_embedding": embedding,
                 "match_threshold": threshold,
+                "match_count": min(limit, 50),
+                "filter_stock_code": stock_code,
+                "filter_knowledge_base_id": knowledge_base_id,
+                "filter_published_after": _iso(published_after),
+                "filter_published_before": _iso(published_before),
+            },
+        )
+        return [RAGChunkMatch.model_validate(row) for row in rows or []]
+
+    def match_lexical_chunks(
+        self,
+        query: str,
+        *,
+        limit: int,
+        stock_code: str | None = None,
+        knowledge_base_id: str | None = None,
+        published_after: datetime | None = None,
+        published_before: datetime | None = None,
+    ) -> list[RAGChunkMatch]:
+        rows = self._client.rpc(
+            "match_rag_chunks_lexical",
+            {
+                "query_text": query,
                 "match_count": min(limit, 50),
                 "filter_stock_code": stock_code,
                 "filter_knowledge_base_id": knowledge_base_id,
